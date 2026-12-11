@@ -1106,6 +1106,9 @@ input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border: none; b
   transform: translateY(100%); transition: transform 0.25s cubic-bezier(0.1, 0.9, 0.2, 1); max-height: 85vh; overflow-y: auto;
 }
 .sheet.open { transform: translateY(0); }
+/* A sheet taller than the screen scrolls without a bar at its side, as the rest of the app */
+.sheet { scrollbar-width: none; }
+.sheet::-webkit-scrollbar { display: none; }
 .sheet-handle { width: 40px; height: 5px; background: #555; border-radius: 5px; margin: 0 auto 16px; }
 .sheet-head { display: flex; align-items: center; gap: 14px; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 16px; margin-bottom: 6px; }
 .sheet-head img { width: 54px; height: 54px; border-radius: 8px; object-fit: cover; background: var(--dark-surface); }
@@ -1140,8 +1143,10 @@ input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border: none; b
 
 /* Share: the story card, its backgrounds, where to send it */
 .share-sheet { display: flex; flex-direction: column; align-items: center; max-height: 92vh; }
-.share-card { height: min(46vh, 470px); aspect-ratio: 9 / 16; width: auto; border-radius: 18px; flex-shrink: 0; }
-.share-styles { display: flex; gap: 18px; margin: 20px 0 22px; }
+/* The card gives way on a short screen (what is under it takes some 320px of the sheet's 92vh),
+   so the backgrounds and the apps keep their sizes: the apps' circles were squeezed flat */
+.share-card { height: min(46vh, 470px, calc(92vh - 320px - var(--safe-bottom))); aspect-ratio: 9 / 16; width: auto; border-radius: 18px; flex-shrink: 0; }
+.share-styles { display: flex; gap: 18px; margin: 20px 0 22px; flex-shrink: 0; }
 .style-dot {
   width: 50px; height: 50px; border-radius: 50%; padding: 1.5px; border: 1.5px solid rgba(255,255,255,0.25);
   background: none; cursor: pointer; flex-shrink: 0;
@@ -1153,13 +1158,13 @@ input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border: none; b
 }
 .share-divider { width: 100%; height: 1px; background: rgba(255,255,255,0.1); flex-shrink: 0; }
 .share-title { width: 100%; font-size: 18px; font-weight: 800; margin: 20px 0 16px; }
-.share-targets { width: 100%; gap: 12px; padding-bottom: 6px; }
+.share-targets { width: 100%; gap: 12px; padding-bottom: 6px; flex-shrink: 0; }
 .share-target {
   width: 76px; flex-shrink: 0; background: none; border: none; cursor: pointer; display: flex; flex-direction: column;
   align-items: center; gap: 8px; color: var(--primary);
 }
 .share-target:active { transform: scale(0.94); }
-.share-disc { width: 62px; height: 62px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 26px; color: #fff; }
+.share-disc { width: 62px; height: 62px; flex-shrink: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 26px; color: #fff; }
 .share-label { font-size: 13px; text-align: center; line-height: 1.3; }
 .brand-x { font-size: 28px; font-family: system-ui, sans-serif; font-weight: 700; }
 .brand-f { font-size: 36px; font-family: Arial, Helvetica, sans-serif; font-weight: 900; transform: translateY(3px); }
