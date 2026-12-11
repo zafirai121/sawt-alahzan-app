@@ -513,6 +513,15 @@ header { display: flex; justify-content: space-between; align-items: center; mar
 .rc-top { padding-top: 10px; margin-bottom: 8px; }
 .rc-listens { padding: 0 16px; font-size: 14px; color: rgba(255,255,255,0.7); }
 .rc-top .pv-actions { padding-top: 12px; }
+/* The reciter's actions, the same on every phone (the narrow phones' squeeze is not needed
+   with four of them): the page's 16px edges, as the listens above and the titles below, and
+   12px between what is seen on either side, the previews' cover and «متابعة», the shuffle's
+   arrows and play. The shuffle keeps a 44px touch area around its 24px icon. */
+.rc-top .pv-actions { gap: 0; padding-inline: 16px; }
+.rc-top .pv-thumb { margin-inline-end: 12px; }
+.rc-top .pv-actions .follow-btn:not(.small) { width: 84px; height: 32px; font-size: 13.5px; }
+.rc-top .pv-actions .follow-btn.on:not(.small) { width: 58px; }
+.rc-top .shuffle-toggle { width: 44px; height: 44px; padding: 0; font-size: 24px; margin-inline-end: 1px; }
 .release-row { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; cursor: pointer; }
 .release-row:active { opacity: 0.75; }
 .release-row > img { width: 84px; height: 84px; border-radius: 4px; object-fit: cover; flex-shrink: 0; background: var(--dark-surface); }
