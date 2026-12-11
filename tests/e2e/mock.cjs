@@ -112,6 +112,13 @@ function createMock(opts = {}) {
     }
     if (url.origin === SITE) {
       log.push({ method, path: url.pathname, kind: 'site' });
+      // The site's password gate (src/login.js): a session for the right password, 401 otherwise
+      if (url.pathname === '/api/login' && method === 'POST') {
+        let b = null;
+        try { b = JSON.parse(req.postData() || 'null'); } catch { b = null; }
+        const u = Object.values(USERS).find((x) => x.email === b?.email && x.password === b?.password);
+        return u ? json(200, sessionFor(u)) : json(401, { next: null });
+      }
       return json(200, {});
     }
     if (url.origin !== SB) return route.abort(); // fonts and anything else: offline

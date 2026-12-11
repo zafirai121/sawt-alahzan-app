@@ -373,7 +373,8 @@ async function startServer() {
     expect(realErrors(page).length === 0, 'no page errors', realErrors(page));
   });
 
-  await test('T16', 'The "اقرأ" part: in from the home screen, a du\'a, a group and a sura read, its place kept, back steps out page by page, "استمع" back to listening', async ({ browser, expect }) => {
+  // Since 1.0.125 the home screen has no way in (the owner's wish); the part is kept, opened here by its function
+  await test('T16', 'The "اقرأ" part (no button on the home screen): a du\'a, a group and a sura read, its place kept, back steps out page by page, "استمع" back to listening', async ({ browser, expect }) => {
     const { page, mock } = await L.newPage(browser);
     await L.boot(page, mock);
     const state = () => page.evaluate(() => ({
@@ -386,7 +387,8 @@ async function startServer() {
       title: document.querySelector('#read-app .rq-bar-title, #read-app .rq-titles h1')?.textContent || '',
     }));
     expect(await page.locator('#home-greeting').count() === 0, 'no greeting at the top of the home screen');
-    await page.click('.read-btn');
+    expect(await page.locator('.read-btn').count() === 0, 'no "اقرأ" button on the home screen');
+    await page.evaluate(() => window.openReading());
     await L.until(() => page.locator('#read-app .rq-tile').count(), 10000);
     let s = await state();
     expect(s.reading && s.appNav === 'none' && s.readNav === 'flex', 'the part opens with its own bottom bar', s);
@@ -430,7 +432,7 @@ async function startServer() {
     await L.sleep(600);
     s = await state();
     expect(!s.reading && s.homeShown && s.appNav === 'flex', '"استمع": back to the home screen and its bar', s);
-    await page.click('.read-btn');
+    await page.evaluate(() => window.openReading());
     await L.sleep(300);
     await page.goBack();
     await L.sleep(500);
