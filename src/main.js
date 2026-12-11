@@ -3208,7 +3208,7 @@ const iconButton = (name, label, onClick, cls = 'icon-btn pv-icon') => {
 
 // ═══ Reciter page (Spotify's artist page) ════════════════════════════════════
 // The photo with the name over it, moving up slower than the page and
-// darkening as it goes; listens, follow, options, shuffle and play; the
+// darkening as it goes; listens, follow, shuffle and play; the
 // popular tracks, the releases, "this is" and their radio, about, fans also like
 const expandedReciters = new Set();
 window.openArtistDetail = (name) => openPage('page-view', () => renderReciterPage(name), { library: true });
@@ -3272,11 +3272,9 @@ function renderReciterPage(name) {
     </section>
     ${fans.length ? '<section class="pv-section rc-fans"><h2 class="sub-title">المعجبون يحبون أيضاً</h2></section>' : ''}`;
 
-  // Listens, then the actions: follow, ⋮ ... share, shuffle, play
-  const more = iconButton('more', 'خيارات', () => openReciterOptions(name), 'icon-btn rc-more');
-  const shareBtn = iconButton('share-nodes', 'مشاركة', () => share(`${name} | صوت الأحزان`, `استمع إلى قصائد ${name}`, r.dbId ? `${SITE_URL}/reciter?id=${r.dbId}` : APP_URL));
+  // Listens, then the actions: previews, follow ... shuffle, play (no share and no ⋮ here)
   const rcThumb = list.length ? [previewsThumb(photo, { title: name, reciter: name })] : [];
-  view.querySelector('.rc-top').appendChild(actionsRow([...rcThumb, followButton(r), more], list, source, [shareBtn]));
+  view.querySelector('.rc-top').appendChild(actionsRow([...rcThumb, followButton(r)], list, source));
 
   // Popular: numbered, how often each was heard, a check on the liked ones
   const paintPopular = () => {
