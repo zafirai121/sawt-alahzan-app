@@ -111,6 +111,8 @@ header { display: flex; justify-content: space-between; align-items: center; mar
 .loading { display: flex; justify-content: center; padding: 100px 0; font-size: 40px; color: var(--accent); }
 .loading .ic svg { animation: spin 0.9s linear infinite; }
 .empty-state { text-align: center; color: var(--text-secondary); padding: 40px 16px; line-height: 1.9; }
+/* An empty playlist (likes, downloads) sits under a tall cover: closer, so a short phone shows the whole hint */
+.cl-list > .empty-state { padding-top: 16px; line-height: 1.6; }
 
 .offline-banner {
   display: flex; align-items: center; gap: 14px; padding: 16px; margin-bottom: 26px; border-radius: 14px;
@@ -673,6 +675,10 @@ header { display: flex; justify-content: space-between; align-items: center; mar
 .lib-row .lib-title { font-size: 16px; -webkit-line-clamp: 1; }
 .lib-sub { display: flex; align-items: center; gap: 5px; font-size: 13px; color: var(--text-secondary); margin-top: 4px; min-width: 0; }
 .lib-pin { color: var(--accent); font-size: 13px; display: inline-flex; flex-shrink: 0; }
+/* In the grid the line under a name takes two lines (each part of "قائمة تشغيل • 0 مقطع" on its own), so a count is never cut */
+.lib-tile .lib-sub { align-items: flex-start; }
+.lib-tile .lib-sub .ellipsis { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.35; }
+.lib-tile .lib-pin { margin-top: 2px; }
 
 /* Downloads tab: a gold card, the reciters, a sort, the tracks, what to save next */
 .dl-card {

@@ -1991,8 +1991,15 @@ async function renderFeedbackPage() {
     data = res.ok ? await res.json() : null;
   } catch { data = null; }
   if (view._token !== token) return;
-  if (!data) { body.innerHTML = '<p class="fbp-empty">تعذّر تحميل الآراء. تأكد أنك مسجّل بحساب صاحب التطبيق.</p>'; return; }
-  const { summary: n, records } = data;
+  // A reply without the summary (or no reply at all) ends on a message and a retry, never on the spinner
+  const n = data?.summary;
+  if (!n || !Array.isArray(n.stars)) {
+    body.innerHTML = `<div class="fbp-empty"><p>${data ? 'تعذّر عرض الآراء: رد الخادم ناقص.' : 'تعذّر تحميل الآراء. تأكد أنك مسجّل بحساب صاحب التطبيق.'}</p>
+      <button class="chip-btn" style="margin-top: 16px;">إعادة المحاولة</button></div>`;
+    body.querySelector('button').onclick = () => { if (view._token === token) renderFeedbackPage(); };
+    return;
+  }
+  const records = Array.isArray(data.records) ? data.records : [];
   const tagName = Object.fromEntries(FEEDBACK_TAGS);
   const most = Math.max(1, ...n.stars);
   const when = (iso) => new Date(iso).toLocaleDateString('ar-IQ-u-nu-latn', { year: 'numeric', month: 'long', day: 'numeric' });
@@ -4540,7 +4547,7 @@ function renderLibrary() {
     el.className = libraryUi.grid ? 'lib-tile' : 'lib-row';
     el.innerHTML = `${artHtml(e.art, { width: libraryUi.grid ? 120 : 64 })}
       <div class="lib-text"><div class="lib-title">${esc(e.title)}</div>
-      <div class="lib-sub">${e.pinned ? `<span class="lib-pin">${icon('pin', { fill: true })}</span>` : ''}<span class="ellipsis">${esc(e.subtitle)}</span></div></div>`;
+      <div class="lib-sub">${e.pinned ? `<span class="lib-pin">${icon('pin', { fill: true })}</span>` : ''}<span class="ellipsis">${libraryUi.grid ? esc(e.subtitle).replace(/ • /g, '<br/>') : esc(e.subtitle)}</span></div></div>`;
     return clickable(el, e.open);
   }));
 }
