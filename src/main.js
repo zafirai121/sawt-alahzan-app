@@ -1,4 +1,4 @@
-import { supabase, isPasswordRecovery } from './supabaseClient.js';
+import { supabase, isPasswordRecovery, authLinkError } from './supabaseClient.js';
 import { icon, iconSvg, setIcon, startIcons } from './icons.js';
 import { dominantHsl, playerShades, mixHex, NEUTRAL_SHADES } from './color.js';
 import occasionBg from './assets/occasion-bg.webp';
@@ -4720,6 +4720,7 @@ async function readUpload(file) {
 function setUploadCover(u, cover, fromFile) {
   if (u.coverUrl) URL.revokeObjectURL(u.coverUrl);
   u.cover = cover;
+  if (u.stored) u.stored.cover = null; // a new cover: the one sent before is not it
   u.coverUrl = URL.createObjectURL(cover);
   u.coverFromFile = fromFile;
 }
@@ -4727,6 +4728,7 @@ function setUploadCover(u, cover, fromFile) {
 function removeUpload(u) {
   if (!uploadEditable(u) && u.step !== 'done') return;
   if (u.coverUrl) URL.revokeObjectURL(u.coverUrl);
+  u.stored = null;
   uploads = uploads.filter((x) => x !== u);
   u.el?.remove();
   paintUploadPage();
@@ -4977,20 +4979,55 @@ async function startUploads() {
   paintUploadPage();
 }
 
+// What a card's files became in the site's storage on an earlier try (its audio,
+// its cover): trying again after the saving failed sends only what is missing,
+// not the same file a second time (a copy no track would point to). Kept for
+// that file and that cover only, as long as the card is there to try again (the
+// upload page closed and opened again too); forgotten once saved, or with the card
+const storedFor = (u) => (u.stored?.file === u.file ? u.stored : (u.stored = { file: u.file }));
+
+// A token for the site's storage: the client renews it itself when it is about
+// to end (getSession), so each step asks for it afresh; none, they are signed out
+async function uploadToken() {
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session) throw new Error('انتهت الجلسة، سجّل الدخول مجدداً');
+  return session.access_token;
+}
+// One file to the storage; turned back as signed out (401) on a long way, once more with a renewed token
+async function storeWithToken(kind, ext, body, type, onProgress) {
+  try {
+    return await storeUpload(kind, ext, body, type, await uploadToken(), onProgress);
+  } catch (err) {
+    if (err.status !== 401) throw err;
+    const { data } = await supabase.auth.refreshSession();
+    if (!data?.session) throw err;
+    return storeUpload(kind, ext, body, type, data.session.access_token, onProgress);
+  }
+}
+
 async function sendUpload(u) {
   const step = (name, progress, error = null) => { u.step = name; u.progress = progress; u.error = error; paintUpload(u); paintUploadBar(); };
   try {
     step('uploading', 0.01);
-    const { data: { session } } = await supabase.auth.getSession();
     const user = signedInUser();
-    if (!session || !user) throw new Error('انتهت الجلسة، سجّل الدخول مجدداً');
+    if (!user) throw new Error('انتهت الجلسة، سجّل الدخول مجدداً');
+    await uploadToken();
     const ext = extFor(u.file.name, u.mime);
     // The audio is most of the way; the cover and the saving the rest
     const audioShare = u.cover ? 0.86 : 0.92;
-    const audioUrl = await storeUpload('audio', ext, u.file, u.mime, session.access_token, (p) => { u.progress = Math.max(u.progress, p * audioShare); paintUpload(u); });
-    const coverUrl = u.cover ? await storeUpload('image', 'jpg', u.cover, 'image/jpeg', session.access_token, (p) => { u.progress = audioShare + p * (0.94 - audioShare); paintUpload(u); }) : null;
-    if (coverUrl) await storeSmallCopy(u.cover, coverUrl, session.access_token);
+    const stored = storedFor(u);
+    if (!stored.audio) stored.audio = await storeWithToken('audio', ext, u.file, u.mime, (p) => { u.progress = Math.max(u.progress, p * audioShare); paintUpload(u); });
+    else { u.progress = audioShare; paintUpload(u); }
+    if (u.cover && stored.cover?.blob !== u.cover) {
+      const url = await storeWithToken('image', 'jpg', u.cover, 'image/jpeg', (p) => { u.progress = audioShare + p * (0.94 - audioShare); paintUpload(u); });
+      stored.cover = { blob: u.cover, url };
+      await storeSmallCopy(u.cover, url, await uploadToken());
+    }
+    const audioUrl = stored.audio;
+    const coverUrl = u.cover ? stored.cover.url : null;
     step('saving', 0.96);
+    // The database's requests carry the session themselves: still there (renewed if it was ending)?
+    await uploadToken();
     const title = u.title.trim();
     const reciter = u.reciter.trim();
     const photo = reciterByName.get(reciter);
@@ -5007,6 +5044,7 @@ async function sendUpload(u) {
       category: dbCategory(u.category),
     }]).select(TRACK_COLUMNS);
     if (error || !data?.[0]) throw new Error('رُفع الملف لكن تعذّر حفظه في المكتبة');
+    u.stored = null; // saved: nothing to keep
     u.trackId = String(data[0].id);
     step('done', 1);
     return data[0];
@@ -5016,21 +5054,43 @@ async function sendUpload(u) {
   }
 }
 
-// POST /api/upload: the file into the site's storage, its public address back (with the share sent so far)
+// POST /api/upload: the file into the site's storage, its public address back (with the share sent so far).
+// Given up when nothing has moved for UPLOAD_STALL_MS (a dropped or crawling connection),
+// and after UPLOAD_MAX_MS whatever happens: the card then says why and can be sent again.
+// A failure carries the answer's status (401: the token, see storeWithToken)
+const UPLOAD_STALL_MS = 60 * 1000;
+const UPLOAD_MAX_MS = 60 * 60 * 1000;
+const UPLOAD_STALLED = 'توقف الرفع بسبب انقطاع الاتصال أو بطئه، تحقق من اتصالك وحاول مجدداً';
 function storeUpload(kind, ext, body, type, token, onProgress) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
+    let stall = 0;
+    let stalled = false;
+    const watch = () => { clearTimeout(stall); stall = setTimeout(() => { stalled = true; xhr.abort(); }, UPLOAD_STALL_MS); };
+    const fail = (message, status = 0) => { clearTimeout(stall); reject(Object.assign(new Error(message), { status })); };
     xhr.open('POST', `${SITE_URL}/api/upload?kind=${kind}&ext=${encodeURIComponent(ext)}`);
+    xhr.timeout = UPLOAD_MAX_MS;
     xhr.setRequestHeader('Authorization', `Bearer ${token}`);
     xhr.setRequestHeader('Content-Type', type);
-    xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
+    xhr.upload.onprogress = (e) => { watch(); if (e.lengthComputable) onProgress(e.loaded / e.total); };
+    xhr.upload.onload = watch; // all sent: the answer has as long again to come
     xhr.onload = () => {
+      clearTimeout(stall);
       let url = null;
       try { url = JSON.parse(xhr.responseText).url; } catch { /* not JSON */ }
       if (xhr.status >= 200 && xhr.status < 300 && url) { resolve(url); return; }
-      reject(new Error({ 401: 'انتهت الجلسة، سجّل الدخول مجدداً', 403: 'حسابات الضيوف لا تستطيع الرفع، أنشئ حساباً أولاً', 413: 'الملف كبير جداً', 415: 'نوع الملف غير مدعوم' }[xhr.status] || `تعذّر الرفع (${xhr.status})`));
+      fail({
+        401: 'انتهت الجلسة، سجّل الدخول مجدداً',
+        403: 'حسابات الضيوف لا تستطيع الرفع، أنشئ حساباً أولاً',
+        413: 'الملف كبير جداً',
+        415: 'نوع الملف غير مدعوم',
+        429: 'بلغت الحد اليومي للرفع، حاول مجدداً غداً',
+      }[xhr.status] || `تعذّر الرفع (${xhr.status})`, xhr.status);
     };
-    xhr.onerror = () => reject(new Error('تعذّر الرفع، تأكد من اتصالك وحاول مجدداً'));
+    xhr.onerror = () => fail('تعذّر الرفع، تأكد من اتصالك وحاول مجدداً');
+    xhr.ontimeout = () => fail(UPLOAD_STALLED);
+    xhr.onabort = () => fail(stalled ? UPLOAD_STALLED : 'أُلغي الرفع');
+    watch();
     xhr.send(body);
   });
 }
@@ -5319,24 +5379,49 @@ function renderMyUploads() {
 }
 
 // ═══ Prompts, options, playlists ═════════════════════════════════════════════
-function openPrompt({ title, hint = '', value = '', placeholder = '', type = 'text', minLength = 1, onSubmit }) {
+// `waits`: closed by onSubmit's answer, not before it: saving meanwhile (the
+// field and the button wait); none, done and closed; a message, it stays open
+// with it in place of the hint, to try again. Closed meanwhile: the message as a toast
+let promptSeq = 0;
+function openPrompt({ title, hint = '', value = '', placeholder = '', type = 'text', minLength = 1, waits = false, onSubmit }) {
   const modal = $('prompt-modal');
-  $('prompt-title').textContent = title;
-  $('prompt-hint').textContent = hint;
+  const hintEl = $('prompt-hint');
+  const save = $('prompt-submit');
   const input = $('prompt-input');
+  const seq = ++promptSeq;
+  let open = true;
+  const busy = (on) => {
+    if (seq !== promptSeq) return; // another prompt is up by now: not this one's to change
+    save.disabled = on;
+    input.disabled = on;
+    save.textContent = on ? 'جارٍ الحفظ…' : 'حفظ';
+  };
+  busy(false);
+  $('prompt-title').textContent = title;
+  hintEl.textContent = hint;
+  hintEl.style.removeProperty('color');
   input.type = type;
   input.autocomplete = type === 'password' ? 'new-password' : 'off';
   input.dir = type === 'password' ? 'ltr' : 'auto';
   input.value = value;
   input.placeholder = placeholder;
   const submit = async () => {
+    if (save.disabled) return;
     const v = type === 'password' ? input.value : input.value.trim();
     if (v.length < minLength) { input.focus(); return; }
-    closeOverlayThen(() => onSubmit(v));
+    if (!waits) { closeOverlayThen(() => onSubmit(v)); return; }
+    busy(true);
+    const problem = await onSubmit(v);
+    busy(false);
+    if (!open) { if (problem) toast(problem); return; }
+    if (!problem) { closeOverlayThen(() => {}); return; }
+    hintEl.textContent = problem;
+    hintEl.style.color = '#FF8A80'; // the sign-in card's error colour
+    input.focus();
   };
-  $('prompt-submit').onclick = submit;
+  save.onclick = submit;
   input.onkeydown = (e) => { if (e.key === 'Enter') submit(); };
-  openOverlay(() => { modal.style.display = 'flex'; setTimeout(() => input.focus(), 50); }, () => { modal.style.display = 'none'; });
+  openOverlay(() => { modal.style.display = 'flex'; setTimeout(() => input.focus(), 50); }, () => { open = false; modal.style.display = 'none'; });
 }
 
 function openConfirm({ title, text = '', okText, onConfirm }) {
@@ -6718,6 +6803,7 @@ async function initAuth() {
   updateProfileUI();
   if (currentUser) syncFromCloud();
   if (isPasswordRecovery && currentUser) askNewPassword();
+  if (authLinkError) sayLinkError(authLinkError);
   // Back from Google or Facebook: what they were doing when they chose to sign in.
   // Not signed in now (they gave up there): forgotten
   if (signedInUser() && !isPasswordRecovery) resumeAfterSignIn();
@@ -6993,8 +7079,11 @@ function authErrorText(err) {
   if (m.includes('captcha')) return 'أكّد أنك لست روبوتاً، ثم حاول مجدداً';
   if (err?.status === 429 || m.includes('rate limit') || m.includes('security purposes')) return 'محاولات كثيرة، انتظر قليلاً ثم حاول مجدداً';
   if (m.includes('invalid format') || m.includes('valid email')) return 'صيغة البريد الإلكتروني غير صحيحة';
-  if (m.includes('should be different')) return 'اختر كلمة مرور مختلفة عن السابقة';
-  if (m.includes('password')) return 'كلمة المرور ضعيفة، اختر كلمة أطول وأقوى';
+  if (err?.code === 'same_password' || m.includes('should be different')) return 'اختر كلمة مرور مختلفة عن السابقة';
+  // Weak only when it is said so (short, guessable, missing a kind of character): not any message about a password
+  if (err?.code === 'weak_password' || m.includes('should be at least') || m.includes('weak') || m.includes('should contain')) return 'كلمة المرور ضعيفة، اختر كلمة أطول وأقوى';
+  // Changing it with the reset link's session gone (ended, or signed out meanwhile)
+  if (err?.code === 'session_not_found' || m.includes('session missing') || m.includes('session not found') || m.includes('jwt expired')) return 'انتهت صلاحية الجلسة، اطلب رابطاً جديداً من «نسيت كلمة المرور؟»';
   if (m.includes('fetch') || m.includes('network')) return 'تعذر الاتصال، تحقق من الإنترنت';
   return 'حدث خطأ، يرجى المحاولة مجدداً';
 }
@@ -7003,22 +7092,50 @@ window.forgotPassword = async () => {
   const email = $('auth-email').value.trim();
   if (!email) { showAuthMessage('اكتب بريدك الإلكتروني أولاً، ثم اضغط «نسيت كلمة المرور؟»'); $('auth-email').focus(); return; }
   setAuthLoading(true);
-  const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: APP_URL, captchaToken: turnstileToken || undefined });
-  freshTurnstile();
-  setAuthLoading(false);
-  if (error) showAuthMessage(authErrorText(error));
-  else showAuthMessage('أرسلنا إلى بريدك رابطاً لتعيين كلمة مرور جديدة', false);
+  // The button back as it was whatever happens: refused, no connection, or something unforeseen
+  try {
+    const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: APP_URL, captchaToken: turnstileToken || undefined });
+    if (error) showAuthMessage(authErrorText(error));
+    else showAuthMessage('أرسلنا إلى بريدك رابطاً لتعيين كلمة مرور جديدة', false);
+  } catch (err) {
+    showAuthMessage(authErrorText(err));
+  } finally {
+    setAuthLoading(false);
+    freshTurnstile();
+  }
 };
 
-// Opened from the reset e-mail's link: the listener is signed in and picks a new password
+// Opened from the reset e-mail's link: the listener is signed in and picks a new password.
+// The card stays until it is changed: refused, it says why there, for another try
 function askNewPassword() {
   openPrompt({
-    title: 'كلمة مرور جديدة', hint: 'اختر كلمة مرور جديدة لحسابك (6 أحرف على الأقل).', type: 'password', minLength: 6,
+    title: 'كلمة مرور جديدة', hint: 'اختر كلمة مرور جديدة لحسابك (6 أحرف على الأقل).', type: 'password', minLength: 6, waits: true,
     onSubmit: async (password) => {
-      const { error } = await supabase.auth.updateUser({ password });
-      toast(error ? authErrorText(error) : 'تم تغيير كلمة المرور');
+      try {
+        const { error } = await supabase.auth.updateUser({ password });
+        if (error) return authErrorText(error);
+      } catch (err) {
+        return authErrorText(err);
+      }
+      toast('تم تغيير كلمة المرور');
+      return null;
     },
   });
+}
+
+// Opened from a sign-in or reset link that no longer works (see supabaseClient.js):
+// said, and how to get another; signed out, on the sign-in card where it is asked for
+function sayLinkError({ code, description }) {
+  const d = description.toLowerCase();
+  const old = code === 'otp_expired' || d.includes('expired') || d.includes('invalid');
+  if (signedInUser()) {
+    toast(old ? 'الرابط منتهي الصلاحية أو غير صالح، اطلب رابطاً جديداً' : 'تعذّر إكمال الدخول من الرابط، حاول مجدداً');
+    return;
+  }
+  window.openAuthModal();
+  showAuthMessage(old
+    ? 'الرابط منتهي الصلاحية أو غير صالح. لطلب رابط جديد اكتب بريدك الإلكتروني ثم اضغط «نسيت كلمة المرور؟»'
+    : 'تعذّر إكمال الدخول من الرابط، حاول مجدداً');
 }
 
 window.submitAuth = async () => {
