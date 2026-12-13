@@ -1354,7 +1354,9 @@ function plainBar(viewId) {
   if (!title) return null;
   return pageScroller({
     title: title.textContent.trim(), color: () => '#121212', back: !BAR_TABS.has(viewId),
-    at: () => bottomInPage(title) - barHeight(),
+    // Never at the page's top: a short header (back, title, a button) is already
+    // under the bar's height there, and the bar has none of its buttons but back
+    at: () => Math.max(0, bottomInPage(title) - barHeight()),
   });
 }
 
@@ -2429,6 +2431,10 @@ const inDaysText = (d) => (d === 1 ? 'غداً' : d === 2 ? 'بعد يومين' 
 // The occasion card's touches: the app's sound mark over its name, and the
 // line with a flower under the title
 const OCC_WAVE = '<svg class="occ-wave" viewBox="0 0 70 22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M1 11h11M58 11h11"/><circle cx="15" cy="11" r="2.4"/><circle cx="55" cy="11" r="2.4"/><path d="M22 7v8M28 4v14M42 4v14M48 7v8"/><rect x="31.5" y="1" width="7" height="20" rx="3.5"/></svg>';
+// The line's gradients are named per drawing (occ-l-1, occ-r-1, …): the home's
+// card and the occasion's page can be in the page together, and an id is one
+let ornamentCount = 0;
+const occOrnament = () => { const n = ++ornamentCount; return OCC_ORNAMENT.replace(/occ-([lr])\b/g, `occ-$1-${n}`); };
 const OCC_ORNAMENT = '<svg class="occ-ornament" viewBox="0 0 240 24" aria-hidden="true"><defs><linearGradient id="occ-l" x1="0" x2="1"><stop offset="0" stop-color="#D9B46A" stop-opacity="0"/><stop offset="1" stop-color="#D9B46A"/></linearGradient><linearGradient id="occ-r" x1="1" x2="0"><stop offset="0" stop-color="#D9B46A" stop-opacity="0"/><stop offset="1" stop-color="#D9B46A"/></linearGradient></defs><path d="M0 12H100" stroke="url(#occ-l)" stroke-width="1"/><path d="M140 12H240" stroke="url(#occ-r)" stroke-width="1"/><g fill="#D9B46A"><path d="M104 12l3-3 3 3-3 3z"/><path d="M130 12l3-3 3 3-3 3z"/></g><g fill="none" stroke="#D9B46A" stroke-width="0.9" transform="translate(120 12)">' + [0, 45, 90, 135, 180, 225, 270, 315].map((a) => `<path d="M0-2.6C2.4-4.6 2.4-7.6 0-10.4C-2.4-7.6-2.4-4.6 0-2.6Z" transform="rotate(${a})"/>`).join('') + '<circle r="1.6"/></g></svg>';
 
 // Letters drawn out with a tatweel between them, as on a poster: "مـنـاسـبـة"
@@ -2451,7 +2457,7 @@ function posterWords(now) {
       <div class="occ-brand">${OCC_WAVE}<div class="occ-name">صوت الأحزان</div><div class="occ-tag">منصة العزاء الحسيني</div></div>
       <div class="occ-when">${esc(stretched(when))}</div>
       <div class="occ-title ${size}">${esc(o.title)}${o.honor ? `<span class="occ-honor">${esc(o.honor)}</span>` : ''}</div>
-      ${OCC_ORNAMENT}
+      ${occOrnament()}
       <div class="occ-line">${esc(o.line)}</div>
     </div>`;
 }
@@ -3281,7 +3287,10 @@ function renderReciterPage(name) {
 
   // Listens, then the actions: previews, follow ... shuffle, play (no share and no ⋮ here)
   const rcThumb = list.length ? [previewsThumb(photo, { title: name, reciter: name })] : [];
-  view.querySelector('.rc-top').appendChild(actionsRow([...rcThumb, followButton(r)], list, source));
+  const actions = actionsRow([...rcThumb, followButton(r)], list, source);
+  // No tracks of theirs: nothing to shuffle or play, so neither button (the follow stays)
+  if (!list.length) actions.querySelectorAll('.shuffle-toggle, .big-play').forEach((b) => b.remove());
+  view.querySelector('.rc-top').appendChild(actions);
 
   // Popular: numbered, how often each was heard, a check on the liked ones
   const paintPopular = () => {
@@ -4910,7 +4919,12 @@ function paintUpload(u) {
     status.querySelector('.up-retry').onclick = () => startUploads();
   }
 }
-const openTrackById = (id) => { const t = trackById.get(String(id)); if (t) openTrackDetail(t); };
+// Not in the library on this device (deleted, or not loaded yet): say so, not nothing
+const openTrackById = (id) => {
+  const t = trackById.get(String(id));
+  if (t) openTrackDetail(t);
+  else toast('تعذّر فتح المقطع، ربما حُذف أو لم يُحمَّل بعد');
+};
 
 // At the bottom: send them (or sign in first), how the sending goes, or what next once all are sent
 function paintUploadBar() {
@@ -5942,6 +5956,8 @@ window.toggleRepeat = () => {
   const btn = $('fp-repeat-btn');
   btn.classList.toggle('on', repeatMode !== 'off');
   btn.setAttribute('aria-pressed', String(repeatMode !== 'off'));
+  // What a screen reader says on the button: the mode it is in now
+  btn.setAttribute('aria-label', { off: 'التكرار متوقف', all: 'تكرار الكل', one: 'تكرار المقطع' }[repeatMode]);
   setIcon(btn.querySelector('.ic'), repeatMode === 'one' ? 'repeat-one' : 'repeat');
   toast({ off: 'التكرار متوقف', all: 'تكرار القائمة', one: 'تكرار المقطع الحالي' }[repeatMode]);
 };
