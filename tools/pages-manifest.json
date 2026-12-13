@@ -1,0 +1,31 @@
+{
+ "about": "Who owns each path on the gh-pages branch (tools/deploy-pages.mjs). web: the web app's own, replaced and removed freely by its deploy. protected: made by the web app but read by others too (the phone app's read section, the download page's icons): never changed without a permit file. foreign: never touched by the web app's deploy at all (the phone app's publisher, the videos, the previews...). A path in none of them is refused in dist, and left untouched on the branch.",
+ "pagesUrl": "https://zafirai121.github.io/sawt-alahzan-app/",
+ "web": [
+  "index.html",
+  "assets/",
+  "sw.js",
+  "version.json",
+  "manifest.json",
+  "app-icon-512.png",
+  "app-icon-s-192.png",
+  "app-icon-s-512.png",
+  "apple-touch-icon.png",
+  "cards/",
+  "stats/"
+ ],
+ "protected": [
+  "read/",
+  "favicon-48.png",
+  "app-icon-192.png"
+ ],
+ "foreign": [
+  "android/",
+  "promo/",
+  "preview/",
+  "robots.txt",
+  "sitemap.xml",
+  ".gitignore"
+ ],
+ "trustedApkHosts": []
+}

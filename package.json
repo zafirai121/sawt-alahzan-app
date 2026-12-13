@@ -7,13 +7,11 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "predeploy": "npm run build",
-    "deploy": "gh-pages -d dist",
-    "test": "node --test tests/uploads.test.mjs tests/login.test.mjs tests/frame_guard.test.mjs tests/refresh.test.mjs tests/pending_auth.test.mjs tests/counts.test.mjs tests/titles.test.mjs tests/audio_recovery.test.mjs tests/player_prev.test.mjs",
+    "deploy": "node tools/deploy-pages.mjs",
+    "test": "node --test tests/uploads.test.mjs tests/login.test.mjs tests/frame_guard.test.mjs tests/refresh.test.mjs tests/pending_auth.test.mjs tests/counts.test.mjs tests/titles.test.mjs tests/audio_recovery.test.mjs tests/player_prev.test.mjs tests/deploy_guard.test.mjs tests/deploy_pages.test.mjs",
     "test:e2e": "node tests/e2e/suite.cjs"
   },
   "devDependencies": {
-    "gh-pages": "^6.3.0",
     "vite": "^8.3.2"
   },
   "dependencies": {
