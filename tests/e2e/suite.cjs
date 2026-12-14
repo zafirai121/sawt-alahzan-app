@@ -24,6 +24,47 @@ async function test(id, title, fn) {
 const realErrors = (page) => page.errors.filter((e) => !/ERR_FAILED|ERR_ABORTED|ERR_NAME_NOT_RESOLVED/.test(e));
 const favGets = (mock, who) => mock.log.filter((e) => e.path === '/rest/v1/favorites' && e.method === 'GET' && e.user === L.USERS[who].email);
 
+// A track from the search, by its exact title, into the player
+async function playTitle(page, title) {
+  await L.search(page, title);
+  await page.evaluate((title) => {
+    const row = [...document.querySelectorAll('.track-item.sp-row:not(.sp-suggestion)')]
+      .find((r) => r.offsetParent && r.querySelector('.track-title')?.textContent.trim() === title);
+    (row.querySelector('.track-info') || row).click();
+  }, title);
+  await L.until(async () => (await L.miniPlayer(page)).title === title);
+}
+async function openPlayer(page) {
+  await page.click('#mp-title');
+  await L.until(() => page.evaluate(() => document.getElementById('full-player-view').classList.contains('open')));
+}
+const playerSocial = (page) => page.evaluate(() => {
+  const thumb = document.getElementById('fp-thumb-btn');
+  return {
+    likes: document.getElementById('fp-thumb-count').textContent,
+    comments: document.getElementById('fp-comments-count').textContent,
+    liked: thumb.getAttribute('aria-pressed') === 'true' && thumb.classList.contains('liked'),
+  };
+});
+const rpcCalls = (mock, name) => mock.log.filter((e) => e.path === `/rest/v1/rpc/${name}`);
+const commentItems = (page) => page.evaluate(() => [...document.querySelectorAll('#cm-list .cm-item')].map((c) => ({
+  author: c.querySelector('.cm-meta [dir="auto"]')?.textContent || '',
+  body: c.querySelector('.cm-body')?.textContent || '',
+  canDelete: !!c.querySelector('.cm-delete'),
+})));
+async function openComments(page) {
+  await page.click('#fp-comments-btn');
+  await L.until(() => page.locator('#cm-list .cm-item').count());
+}
+// A little WAV file to upload (silence)
+function wavFile(seconds = 1) {
+  const n = 8000 * seconds * 2, b = Buffer.alloc(44 + n);
+  b.write('RIFF', 0); b.writeUInt32LE(36 + n, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16);
+  b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(8000, 24); b.writeUInt32LE(16000, 28);
+  b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n, 40);
+  return b;
+}
+
 async function playFirstLiked(page) {
   await page.evaluate(() => window.openLikesPage());
   await L.until(() => page.locator('#page-view .track-item').count());
@@ -438,6 +479,265 @@ async function startServer() {
     await L.sleep(500);
     s = await state();
     expect(!s.reading && s.homeShown, 'the phone\'s back from the part\'s home: back to listening', s);
+    expect(realErrors(page).length === 0, 'no page errors', realErrors(page));
+  });
+
+  await test('T17', 'A track\'s upload date for all, "رفع بواسطة" for a listener\'s upload only: the options header and the details', async ({ browser, expect }) => {
+    const { page, mock } = await L.newPage(browser, { wavSeconds: 120 });
+    // The counts come late: the line for the uploader is kept free meanwhile (nothing jumps)
+    mock.hooks.any = async (e) => { if (e.path === '/rest/v1/rpc/track_social') await L.sleep(1200); };
+    await L.boot(page, mock);
+    const head = () => page.evaluate(() => {
+      const by = document.getElementById('track-options-uploader');
+      return {
+        date: document.getElementById('track-options-date').textContent,
+        by: by.textContent, byShown: !by.hidden && by.offsetHeight > 0, byDir: by.querySelector('span')?.getAttribute('dir') || null,
+        height: document.querySelector('#track-options-sheet .to-meta').offsetHeight,
+      };
+    });
+    const openOptions = async () => {
+      await page.evaluate(() => window.openCurrentTrackOptions());
+      await L.until(() => page.evaluate(() => document.getElementById('track-options-date').textContent.startsWith('تاريخ الرفع')));
+    };
+    const closeOptions = async () => { await page.goBack(); await L.sleep(300); };
+
+    // A listener's upload, opened before its counts came
+    await playTitle(page, 'مقطع رفعه مستمع بلا اسم');
+    await openOptions();
+    const early = await head();
+    await L.until(async () => (await head()).by !== '', 4000);
+    const late = await head();
+    expect(early.date === 'تاريخ الرفع: 1 ديسمبر 2026', 'the upload date, at once', early.date);
+    expect(early.byShown && early.by === '', 'the uploader\'s line kept free while the counts come', early);
+    expect(late.by === 'رفع بواسطة: أحد المستمعين' && late.byDir === 'auto', 'no clean name: "أحد المستمعين"', late);
+    expect(late.height === early.height, 'the header did not jump', { early: early.height, late: late.height });
+    await closeOptions();
+
+    mock.hooks.any = null;
+    await playTitle(page, 'مقطع رفعه مستمع');
+    await openPlayer(page);
+    await L.until(async () => (await playerSocial(page)).comments === '25');
+    expect(JSON.stringify(await playerSocial(page)) === JSON.stringify({ likes: '2', comments: '25', liked: false }), 'the full player: 2 likes, 25 comments', await playerSocial(page));
+    const credits = await page.evaluate(() => document.getElementById('fp-credits-list').innerText);
+    expect(/اسم أ\s*رفع بواسطة/.test(credits), 'the player\'s details: "رفع بواسطة" and the name', credits);
+    await openOptions();
+    await L.until(async () => (await head()).by !== '', 4000);
+    const byA = await head();
+    expect(byA.date === 'تاريخ الرفع: 10 ديسمبر 2026' && byA.by === 'رفع بواسطة: اسم أ', 'the options header: date and name', byA);
+    await page.locator('#track-options-sheet').getByText('عرض لائحة الشكر للمقطع').click();
+    await L.until(() => page.evaluate(() => getComputedStyle(document.getElementById('credits-modal')).display !== 'none'));
+    await L.sleep(300);
+    const full = await page.evaluate(() => document.getElementById('credits-full').innerText);
+    expect(full.includes('10 ديسمبر 2026') && full.includes('تاريخ الرفع') && /اسم أ\s*رفع بواسطة/.test(full), '"عرض الكل": upload date and uploader', full);
+    await page.goBack();
+    await L.sleep(300);
+
+    // The site's own upload: a date, no uploader, no counts
+    await playTitle(page, 'مقطع رفعته الإدارة');
+    await openPlayer(page);
+    await L.until(() => rpcCalls(mock, 'track_social').some((e) => e.body?.p_track_id === 2401));
+    await L.sleep(400);
+    expect(JSON.stringify(await playerSocial(page)) === JSON.stringify({ likes: '', comments: '', liked: false }), 'no counts shown for 0', await playerSocial(page));
+    const credits2 = await page.evaluate(() => document.getElementById('fp-credits-list').innerText);
+    expect(!credits2.includes('رفع بواسطة'), 'the player\'s details: no uploader', credits2);
+    await openOptions();
+    await L.sleep(300);
+    const byAdmin = await head();
+    expect(byAdmin.date === 'تاريخ الرفع: 3 نوفمبر 2026' && !byAdmin.byShown, 'the options header: the date only', byAdmin);
+    const staff = await L.ls(page, 'sawt_staff_uploaders');
+    expect(Array.isArray(staff) && staff.includes(L.USERS.M.id), 'its uploader remembered as the site\'s (its line hidden from the start next time)', staff);
+    expect(realErrors(page).length === 0, 'no page errors', realErrors(page));
+  });
+
+  await test('T18', 'The like (thumbs-up): a guest is asked to sign in; a member\'s like and its count, on and off', async ({ browser, expect }) => {
+    const { page, mock } = await L.newPage(browser, { wavSeconds: 120 });
+    await L.boot(page, mock);
+    await playTitle(page, 'مقطع رفعه مستمع');
+    await openPlayer(page);
+    await L.until(async () => (await playerSocial(page)).likes === '2');
+    await page.click('#fp-thumb-btn');
+    await L.sleep(400);
+    const guest = await page.evaluate(() => ({
+      auth: getComputedStyle(document.getElementById('auth-modal')).display !== 'none',
+      toast: document.getElementById('toast').textContent,
+    }));
+    expect(guest.auth && guest.toast.includes('سجّل الدخول'), 'a guest: a word to sign in, and the sign-in window', guest);
+    expect(rpcCalls(mock, 'set_track_like').length === 0 && (await playerSocial(page)).likes === '2', 'nothing sent, the count as it was');
+
+    await L.googleReturn(page, mock, 'A');
+    await playTitle(page, 'مقطع رفعه مستمع');
+    await openPlayer(page);
+    await L.until(async () => (await playerSocial(page)).likes === '2');
+    await page.click('#fp-thumb-btn');
+    const at = await playerSocial(page);
+    expect(at.likes === '3' && at.liked, 'liked at once (before the answer)', at);
+    await L.until(() => rpcCalls(mock, 'set_track_like').length === 1);
+    await L.sleep(300);
+    const on = rpcCalls(mock, 'set_track_like')[0];
+    expect(on.user === L.USERS.A.email && on.body?.p_track_id === 2400 && on.body?.p_on === true, 'sent as A: on', on.body);
+    expect(mock.db.track_likes.filter((l) => l.track_id === 2400).length === 3, 'saved: 3 likes');
+    await page.click('#fp-thumb-btn');
+    await L.until(() => rpcCalls(mock, 'set_track_like').length === 2);
+    await L.sleep(300);
+    const off = await playerSocial(page);
+    expect(off.likes === '2' && !off.liked && rpcCalls(mock, 'set_track_like')[1].body?.p_on === false, 'and off again', off);
+    const heart = await page.evaluate(() => {
+      const h = document.getElementById('fp-like-btn').getBoundingClientRect();
+      const bar = document.querySelector('.fp-actions').getBoundingClientRect();
+      return { inBar: !!document.getElementById('fp-like-btn').closest('.fp-actions'), offCentre: Math.abs((h.left + h.width / 2) - (bar.left + bar.width / 2)) };
+    });
+    expect(heart.inBar && heart.offCentre <= 2, 'the heart (favourites) in the middle of the bottom bar', heart);
+    expect(realErrors(page).length === 0, 'no page errors', realErrors(page));
+  });
+
+  await test('T19', 'Comments: 20 at a time and "تحميل المزيد"; a guest reads only; a member adds and deletes theirs; the admin deletes anyone\'s', async ({ browser, expect }) => {
+    const { page, mock } = await L.newPage(browser, { wavSeconds: 120 });
+    await L.boot(page, mock);
+    await playTitle(page, 'مقطع رفعه مستمع');
+    await openPlayer(page);
+    await openComments(page);
+    let items = await commentItems(page);
+    const guest = await page.evaluate(() => ({
+      more: !!document.querySelector('#cm-list .cm-more'), signIn: !!document.querySelector('#cm-compose .cm-guest'),
+      input: !!document.querySelector('#cm-compose .cm-input'), count: document.getElementById('cm-count').textContent,
+    }));
+    expect(items.length === 20 && items[0].body === 'تعليق رقم 25' && items[0].author === 'اسم ب', 'the newest 20 first', items.slice(0, 2));
+    expect(guest.more && guest.signIn && !guest.input && guest.count.includes('25'), 'a guest: "تحميل المزيد", a word to sign in, nowhere to write', guest);
+    expect(items.every((c) => !c.canDelete), 'a guest deletes nothing');
+    await page.click('#cm-list .cm-more');
+    await L.until(async () => (await commentItems(page)).length === 25);
+    items = await commentItems(page);
+    const pages = rpcCalls(mock, 'track_comments_page');
+    expect(items.at(-1).body === 'تعليق رقم 1' && !(await page.locator('#cm-list .cm-more').count()), 'the rest (5), then no more to load', items.at(-1));
+    expect(pages.length === 2 && pages.every((p) => p.body?.p_limit === 20) && pages[0].body?.p_before == null && !!pages[1].body?.p_before, 'asked 20 at a time, the second page from the oldest shown', pages.map((p) => p.body));
+    await page.goBack();
+    await L.sleep(300);
+    expect(await page.evaluate(() => getComputedStyle(document.getElementById('comments-modal')).display === 'none'), 'back closes the comments');
+    await openComments(page);
+    await page.click('#cm-compose .cm-signin');
+    await L.sleep(600);
+    const signIn = await page.evaluate(() => {
+      const card = document.getElementById('auth-sheet').getBoundingClientRect();
+      const top = document.elementFromPoint(card.left + card.width / 2, card.top + Math.min(card.height / 2, 120));
+      return { comments: getComputedStyle(document.getElementById('comments-modal')).display, onTop: !!top?.closest('#auth-modal') };
+    });
+    expect(signIn.comments === 'none' && signIn.onTop, '"تسجيل الدخول": the comments close, the sign-in card on top', signIn);
+
+    // A: their own comments only can be deleted
+    await L.googleReturn(page, mock, 'A');
+    await playTitle(page, 'مقطع رفعه مستمع');
+    await openPlayer(page);
+    await openComments(page);
+    items = await commentItems(page);
+    expect(items.filter((c) => c.canDelete).length === 10 && items.every((c) => c.canDelete === (c.author === 'اسم أ')), 'A deletes A\'s comments only', items.map((c) => `${c.author}:${c.canDelete}`));
+    const send = page.locator('#cm-compose .cm-send');
+    await page.fill('#cm-compose .cm-input', '   ');
+    expect(await send.isDisabled(), 'nothing to send: the button off');
+    await page.fill('#cm-compose .cm-input', 'تعليق جديد من أ');
+    await send.click();
+    await L.until(async () => (await commentItems(page))[0]?.body === 'تعليق جديد من أ');
+    items = await commentItems(page);
+    const added = rpcCalls(mock, 'add_track_comment')[0];
+    expect(added?.user === L.USERS.A.email && added.body?.p_body === 'تعليق جديد من أ', 'sent as A', added && added.body);
+    expect(items[0].canDelete && items[0].author === 'اسم أ' && (await page.inputValue('#cm-compose .cm-input')) === '', 'on top, A\'s, the box emptied', items[0]);
+    expect((await playerSocial(page)).comments === '26', 'the player\'s count follows: 26', await playerSocial(page));
+    await page.locator('#cm-list .cm-item').first().locator('.cm-delete').click();
+    await L.until(() => page.evaluate(() => getComputedStyle(document.getElementById('confirm-modal')).display !== 'none'));
+    const okOnTop = await page.evaluate(() => {
+      const r = document.getElementById('confirm-ok').getBoundingClientRect();
+      return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.id === 'confirm-ok';
+    });
+    expect(await page.textContent('#confirm-title') === 'حذف التعليق؟' && okOnTop, 'asked to confirm, over the comments', okOnTop);
+    await page.click('#confirm-ok');
+    await L.until(async () => (await commentItems(page))[0]?.body !== 'تعليق جديد من أ');
+    await L.sleep(300);
+    expect(mock.db.track_comments.length === 25 && (await playerSocial(page)).comments === '25', 'deleted: 25 again', { db: mock.db.track_comments.length, player: await playerSocial(page) });
+    expect((await page.textContent('#toast')).includes('حُذف التعليق'), 'a word that it was deleted');
+
+    // The admin: anyone's
+    await L.googleReturn(page, mock, 'M');
+    await playTitle(page, 'مقطع رفعه مستمع');
+    await openPlayer(page);
+    await openComments(page);
+    items = await commentItems(page);
+    expect(items.length === 20 && items.every((c) => c.canDelete), 'the admin may delete every comment', items.filter((c) => !c.canDelete).length);
+    await page.locator('#cm-list .cm-item').first().locator('.cm-delete').click();
+    await L.until(() => page.evaluate(() => getComputedStyle(document.getElementById('confirm-modal')).display !== 'none'));
+    await page.click('#confirm-ok');
+    await L.until(async () => (await commentItems(page))[0]?.body !== 'تعليق رقم 25');
+    await L.sleep(300);
+    expect(!mock.db.track_comments.some((c) => c.id === 25) && rpcCalls(mock, 'delete_track_comment').at(-1)?.user === L.USERS.M.email, 'B\'s comment deleted by the admin');
+    expect(realErrors(page).length === 0, 'no page errors', realErrors(page));
+  });
+
+  await test('T20', 'An upload goes up with its reciter\'s id when the reciter is in the reciters table', async ({ browser, expect }) => {
+    const { page, mock } = await L.newPage(browser);
+    await L.googleReturn(page, mock, 'A');
+    await L.sleep(500);
+    await page.evaluate(() => window.openUploadPage());
+    await L.until(() => page.locator('#page-view .up-files').count());
+    await page.locator('#page-view .up-files').setInputFiles({ name: 'رادود 1 - قصيدة تجربة جديدة.wav', mimeType: 'audio/wav', buffer: wavFile(2) });
+    await L.until(() => page.evaluate(() => /رفع مقطع/.test(document.querySelector('#page-view .up-bar')?.innerText || '')));
+    await page.click('#page-view .up-bar .up-gold');
+    await L.until(() => mock.log.some((e) => e.path === '/rest/v1/audio_library' && e.method === 'POST'));
+    const sent = mock.log.find((e) => e.path === '/rest/v1/audio_library' && e.method === 'POST').body[0];
+    const reciter = mock.db.reciters.find((r) => r.name === sent.reciter_name);
+    expect(reciter && sent.reciter_id === reciter.id, 'sent with the reciter\'s id (not left to the database)', { reciter_name: sent.reciter_name, reciter_id: sent.reciter_id });
+    expect(sent.user_id === L.USERS.A.id && sent.status === 'public', 'as A\'s track', sent.user_id);
+    expect(realErrors(page).length === 0, 'no page errors', realErrors(page));
+  });
+
+  await test('T21', '320 px wide: the full player, the options header and the comments fit (screenshots)', async ({ browser, expect }) => {
+    const { page, mock } = await L.newPage(browser, { wavSeconds: 120 });
+    const long = 'قصيدة طويلة العنوان جداً لتجربة العرض الضيق في المشغل الكبير';
+    Object.assign(mock.db.audio_library.find((t) => t.id === 2400), { title: long, reciter_name: 'رادود 1' });
+    for (let i = 0; i < 1300; i++) mock.db.track_likes.push({ track_id: 2400, user_id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}` });
+    await page.setViewportSize({ width: 320, height: 640 });
+    await L.googleReturn(page, mock, 'A');
+    await playTitle(page, long);
+    await openPlayer(page);
+    await L.until(async () => (await playerSocial(page)).comments === '25');
+    await L.sleep(400);
+    const shots = process.env.E2E_SHOTS || require('node:os').tmpdir();
+    await page.screenshot({ path: `${shots}/social-320-player.png` });
+    const player = await page.evaluate(() => {
+      const box = (el) => { const r = el.getBoundingClientRect(); return { l: Math.round(r.left), r: Math.round(r.right), w: Math.round(r.width) }; };
+      const view = document.getElementById('full-player-view');
+      return {
+        pageWide: document.documentElement.scrollWidth, viewWide: view.scrollWidth,
+        title: box(document.getElementById('fp-title')), social: box(document.querySelector('.fp-social')),
+        counts: [document.getElementById('fp-thumb-count').textContent, document.getElementById('fp-comments-count').textContent],
+        bar: [...document.querySelectorAll('.fp-actions .icon-btn, .fp-actions .play-btn, .fp-actions button')].map(box),
+      };
+    });
+    expect(player.pageWide <= 320 && player.viewWide <= 320, 'no sideways scroll', { page: player.pageWide, view: player.viewWide });
+    expect(player.title.w >= 150 && player.social.l >= 0 && player.social.r <= 320, 'the title keeps its room beside like and comments', { title: player.title, social: player.social });
+    expect(player.counts[0] === '1.3 ألف' && player.counts[1] === '25', 'the counts, short', player.counts);
+    expect(player.bar.length >= 5 && player.bar.every((b) => b.l >= 0 && b.r <= 320), 'every button of the bottom bar on screen', player.bar);
+
+    await page.evaluate(() => window.openCurrentTrackOptions());
+    await L.until(() => page.evaluate(() => document.getElementById('track-options-uploader').textContent !== ''), 4000);
+    await L.sleep(300);
+    await page.screenshot({ path: `${shots}/social-320-options.png` });
+    const head = await page.evaluate(() => [...document.querySelectorAll('#track-options-sheet .to-line')].map((l) => {
+      const r = l.getBoundingClientRect(); return { text: l.textContent, l: Math.round(r.left), r: Math.round(r.right), oneLine: l.offsetHeight <= 20 };
+    }));
+    expect(head.every((h) => h.l >= 0 && h.r <= 320 && h.oneLine), 'date and uploader: one line each, on screen', head);
+    await page.goBack();
+    await L.sleep(300);
+
+    await openComments(page);
+    await page.fill('#cm-compose .cm-input', `${'ه'.repeat(300)} https://example.test/${'a'.repeat(120)}`);
+    await page.click('#cm-compose .cm-send');
+    await L.until(async () => (await commentItems(page))[0]?.body.startsWith('ههه'));
+    await L.sleep(300);
+    await page.screenshot({ path: `${shots}/social-320-comments.png` });
+    const list = await page.evaluate(() => {
+      const l = document.getElementById('cm-list');
+      const s = document.getElementById('comments-sheet').getBoundingClientRect();
+      return { wide: l.scrollWidth, room: l.clientWidth, sheet: Math.round(s.width), pageWide: document.documentElement.scrollWidth };
+    });
+    expect(list.wide <= list.room && list.pageWide <= 320 && list.sheet <= 320, 'a long unbroken comment wraps inside the list', list);
     expect(realErrors(page).length === 0, 'no page errors', realErrors(page));
   });
 

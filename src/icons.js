@@ -12,6 +12,7 @@ import {
   ArrowDownUp, LayoutGrid, Pin, CircleMinus, ArrowUp, ArrowDown, Pencil, Copy, CircleX, Album, Blend, Flame, AudioLines, QrCode,
   Lock, Upload, CloudUpload, Sparkles, ImagePlus, Volume2, VolumeOff, Pointer, MicVocal, CircleDot, Flag, Star,
   BookOpen, ScrollText, Landmark, Headphones, MoonStar, RotateCcw, AArrowUp, AArrowDown, Info, Bookmark, CalendarDays, HandHeart,
+  ThumbsUp,
 } from 'lucide';
 
 // Spotify's "Your Library": two books standing and one leaning on them
@@ -49,6 +50,8 @@ const ICONS = {
   'calendar-days': CalendarDays, 'hand-heart': HandHeart,
   'book-open': BookOpen, 'scroll-text': ScrollText, landmark: Landmark, headphones: Headphones, 'moon-star': MoonStar,
   'rotate-ccw': RotateCcw, 'text-larger': AArrowUp, 'text-smaller': AArrowDown, info: Info, bookmark: Bookmark,
+  // The full player's like and comments (src/social.js)
+  'thumbs-up': ThumbsUp, comment: MessageCircle,
 };
 
 const escAttr = (v) => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;');

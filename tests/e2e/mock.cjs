@@ -6,15 +6,23 @@ const SITE = 'https://web.soutalahzan.com';
 const USERS = {
   A: { id: 'aaaaaaaa-0000-4000-8000-00000000000a', email: 'a@test.local', name: 'حساب أ', password: 'pass-a-123' },
   B: { id: 'bbbbbbbb-0000-4000-8000-00000000000b', email: 'b@test.local', name: 'حساب ب', password: 'pass-b-123' },
+  // The site's admin (app_metadata.role, as the database's is_admin() reads it)
+  M: { id: 'cccccccc-0000-4000-8000-00000000000c', email: 'admin@test.local', name: 'المدير', password: 'pass-m-123', admin: true },
 };
+// A listener who uploaded a track and has no name to show (no profile row)
+const NAMELESS = 'dddddddd-0000-4000-8000-00000000000d';
+// Tracks for the listeners' side (src/social.js): one uploaded by a listener (A), one by the admin,
+// one by a listener without a name; the first with comments enough for two pages
+const SOCIAL = { byA: 2400, byAdmin: 2401, byNameless: 2402, comments: 25 };
 const b64u = (o) => Buffer.from(typeof o === 'string' ? o : JSON.stringify(o)).toString('base64url');
 function jwtFor(u, n = 0) {
   const now = Math.floor(Date.now() / 1000);
-  return `${b64u({ alg: 'HS256', typ: 'JWT' })}.${b64u({ sub: u.id, email: u.email, aud: 'authenticated', role: 'authenticated', iat: now, exp: now + 3600, session_id: `s-${u.id}-${n}` })}.${b64u('sig')}`;
+  const appMeta = { provider: 'email', providers: ['email'], ...(u.admin ? { role: 'admin' } : {}) };
+  return `${b64u({ alg: 'HS256', typ: 'JWT' })}.${b64u({ sub: u.id, email: u.email, aud: 'authenticated', role: 'authenticated', app_metadata: appMeta, is_anonymous: false, iat: now, exp: now + 3600, session_id: `s-${u.id}-${n}` })}.${b64u('sig')}`;
 }
 const userObj = (u) => ({
   id: u.id, aud: 'authenticated', role: 'authenticated', email: u.email, is_anonymous: false,
-  app_metadata: { provider: 'google', providers: ['google'] },
+  app_metadata: { provider: 'google', providers: ['google'], ...(u.admin ? { role: 'admin' } : {}) },
   user_metadata: { full_name: u.name, name: u.name, email: u.email },
   created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
 });
@@ -45,6 +53,14 @@ function makeDb() {
   }
   const reciters = Array.from({ length: 10 }, (_, i) => ({ id: i + 1, name: `رادود ${i + 1}`, image_url: `https://img.test.local/r${i + 1}.png` }));
   const A = USERS.A.id, B = USERS.B.id;
+  const set = (id, fields) => Object.assign(tracks.find((t) => t.id === id), fields);
+  set(SOCIAL.byA, { user_id: A, title: 'مقطع رفعه مستمع', created_at: '2026-12-10T09:30:00Z' });
+  set(SOCIAL.byAdmin, { user_id: USERS.M.id, title: 'مقطع رفعته الإدارة', created_at: '2026-11-03T09:30:00Z' });
+  set(SOCIAL.byNameless, { user_id: NAMELESS, title: 'مقطع رفعه مستمع بلا اسم', created_at: '2026-12-01T09:30:00Z' });
+  const comments = Array.from({ length: SOCIAL.comments }, (_, i) => ({
+    id: i + 1, track_id: SOCIAL.byA, user_id: i % 2 ? A : B, body: `تعليق رقم ${i + 1}`,
+    created_at: new Date(Date.UTC(2026, 11, 1, 0, i)).toISOString(),
+  }));
   return {
     audio_library: tracks,
     reciters,
@@ -55,6 +71,9 @@ function makeDb() {
     ],
     follows: [{ follower_id: A, followed_reciter_id: 3 }, { follower_id: B, followed_reciter_id: 8 }],
     profiles: [{ id: A, display_name: 'اسم أ', avatar_url: null }, { id: B, display_name: 'اسم ب', avatar_url: null }],
+    // supabase/social.sql's two tables (read and written only through its functions, see rpc below)
+    track_likes: [{ track_id: SOCIAL.byA, user_id: B }, { track_id: SOCIAL.byA, user_id: NAMELESS }],
+    track_comments: comments,
   };
 }
 
@@ -87,6 +106,7 @@ function createMock(opts = {}) {
   const log = [];          // every request: { method, path, query, body, user }
   const hooks = opts.hooks || {}; // per-test changes: (req) => response | undefined
   const wav = silentWav(opts.wavSeconds || 1);
+  let uploadsN = 0;
 
   async function handle(route) {
     const req = route.request();
@@ -111,7 +131,12 @@ function createMock(opts = {}) {
       return route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'audio/wav', 'accept-ranges': 'none' }, body: wav });
     }
     if (url.origin === SITE) {
-      log.push({ method, path: url.pathname, kind: 'site' });
+      log.push({ method, path: url.pathname, kind: 'site', query: url.search });
+      // A file into the site's storage: its address back
+      if (url.pathname === '/api/upload' && method === 'POST') {
+        uploadsN++;
+        return json(200, { url: `https://media.test.local/up-${uploadsN}.${url.searchParams.get('ext') || 'mp3'}` });
+      }
       // The site's password gate (src/login.js): a session for the right password, 401 otherwise
       if (url.pathname === '/api/login' && method === 'POST') {
         let b = null;
@@ -145,7 +170,10 @@ function createMock(opts = {}) {
     // ── REST ──
     const m = /^\/rest\/v1\/(rpc\/)?([a-z_]+)$/.exec(url.pathname);
     if (!m) return json(404, { message: 'not found' });
-    if (m[1]) return json(200, null);
+    if (m[1]) {
+      const answer = rpc(m[2], body || {}, user);
+      return answer ? json(answer.status, answer.body) : json(200, null);
+    }
     const table = m[2];
     if (!db[table]) return json(404, { code: '42P01', message: `relation ${table} does not exist` });
     const prefer = req.headers().prefer || '';
@@ -168,7 +196,18 @@ function createMock(opts = {}) {
       return json(200, rows, headers);
     }
     if (method === 'POST') {
-      const list = Array.isArray(body) ? body : [body];
+      // Copies: the log keeps the body as the app sent it
+      const list = (Array.isArray(body) ? body : [body]).map((row) => ({ ...row }));
+      // A new track: its id and day, and its reciter linked by name when it came without one
+      // (the database's trigger audio_library_link_reciter)
+      if (table === 'audio_library') {
+        for (const row of list) {
+          row.id ??= Math.max(...db.audio_library.map((t) => t.id)) + 1;
+          row.created_at ??= new Date().toISOString();
+          row.listen_count ??= 0;
+          if (row.reciter_id == null) row.reciter_id = db.reciters.find((r) => r.name === String(row.reciter_name || '').trim())?.id ?? null;
+        }
+      }
       const keys = (url.searchParams.get('on_conflict') || '').split(',').filter(Boolean);
       for (const row of list) {
         const i = keys.length ? db[table].findIndex((r) => keys.every((k) => String(r[k]) === String(row[k]))) : -1;
@@ -187,7 +226,57 @@ function createMock(opts = {}) {
     }
     return json(405, {});
   }
+  // supabase/social.sql's functions, as the database answers them (its error codes too)
+  function rpc(name, args, user) {
+    const isAdmin = !!user?.admin;
+    const err = (status, code, message) => ({ status, body: { code, message, details: null, hint: null } });
+    const safeName = (uid) => {
+      const p = db.profiles.find((x) => x.id === uid);
+      const n = String(p?.display_name || '').replace(/\s+/g, ' ').trim();
+      const email = Object.values(USERS).find((u) => u.id === uid)?.email || '';
+      return !n || n.includes('@') || n.toLowerCase() === email.split('@')[0].toLowerCase() ? null : n.slice(0, 40);
+    };
+    const row = (c) => ({ id: c.id, body: c.body, created_at: c.created_at, author: safeName(c.user_id), mine: !!user && c.user_id === user.id, can_delete: !!user && (c.user_id === user.id || isAdmin) });
+    const id = Number(args.p_track_id);
+    if (name === 'track_social') {
+      const t = db.audio_library.find((x) => x.id === id);
+      const uploader = t?.user_id || null;
+      const staff = Object.values(USERS).some((u) => u.admin && u.id === uploader);
+      const byUser = !!uploader && !staff;
+      return { status: 200, body: {
+        by_user: byUser, uploader: byUser ? safeName(uploader) : null,
+        likes: db.track_likes.filter((l) => l.track_id === id).length,
+        comments: db.track_comments.filter((c) => c.track_id === id).length,
+        liked: !!user && db.track_likes.some((l) => l.track_id === id && l.user_id === user.id),
+      } };
+    }
+    if (name === 'track_comments_page') {
+      const before = args.p_before == null ? Infinity : Number(args.p_before);
+      const limit = Math.min(Math.max(Number(args.p_limit) || 20, 1), 50);
+      const rows = db.track_comments.filter((c) => c.track_id === id && c.id < before).sort((a, b) => b.id - a.id).slice(0, limit);
+      return { status: 200, body: rows.map(row) };
+    }
+    if (!['set_track_like', 'add_track_comment', 'delete_track_comment'].includes(name)) return null;
+    if (!user) return err(401, '42501', 'sign in');
+    if (name === 'set_track_like') {
+      db.track_likes = db.track_likes.filter((l) => !(l.track_id === id && l.user_id === user.id));
+      if (args.p_on) db.track_likes.push({ track_id: id, user_id: user.id });
+      return { status: 200, body: { likes: db.track_likes.filter((l) => l.track_id === id).length, liked: !!args.p_on } };
+    }
+    if (name === 'add_track_comment') {
+      const text = String(args.p_body ?? '').trim();
+      if (!text || [...text].length > 500) return err(400, '22001', 'length');
+      if (!db.audio_library.some((t) => t.id === id)) return err(404, 'P0002', 'no track');
+      const c = { id: Math.max(0, ...db.track_comments.map((x) => x.id)) + 1, track_id: id, user_id: user.id, body: text, created_at: new Date().toISOString() };
+      db.track_comments.push(c);
+      return { status: 200, body: [row(c)] };
+    }
+    const c = db.track_comments.find((x) => x.id === Number(args.p_id));
+    const may = !!c && (c.user_id === user.id || isAdmin);
+    if (may) db.track_comments = db.track_comments.filter((x) => x !== c);
+    return { status: 200, body: may };
+  }
   return { db, log, hooks, handle, USERS, sessionFor };
 }
 
-module.exports = { createMock, USERS, sessionFor, SB };
+module.exports = { createMock, USERS, sessionFor, SB, SOCIAL, NAMELESS };

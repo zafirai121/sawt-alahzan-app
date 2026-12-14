@@ -2,7 +2,7 @@
 // person would (the same cases as the phone app's TrackGuessTest). npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fixTag, cleanTitle, guess, category, dbCategory, duration, checkReciter, reciterSuggestions, reciterProblem, sameRecording, copyIn } from '../src/uploads.js';
+import { fixTag, cleanTitle, guess, category, dbCategory, duration, checkReciter, reciterSuggestions, reciterProblem, sameRecording, copyIn, reciterIdFor } from '../src/uploads.js';
 
 const r = (name, count = 40) => ({ name, count });
 const library = [r('باسم الكربلائي', 300), r('سيد فاقد الموسوي', 120), r('علي الدلفي', 90), r('حسين فيصل', 60), r('علي', 2)];
@@ -148,4 +148,20 @@ test('aFileAlreadyInTheLibraryIsFound', () => {
   assert.equal(copyIn('11:19', waeli)?.id, '11784');
   assert.equal(copyIn('9:30', waeli), null);
   assert.equal(copyIn('0:00', waeli), null);
+});
+
+test('the reciter goes up with their id when they are in the reciters table', () => {
+  // As main.js builds them: a row of the table (its id as text), or a name only seen on tracks (none)
+  const byName = new Map([
+    ['باسم الكربلائي', { name: 'باسم الكربلائي', dbId: '12' }],
+    ['رادود جديد', { name: 'رادود جديد', dbId: null }],
+    ['معرّف تالف', { name: 'معرّف تالف', dbId: 'x' }],
+  ]);
+  assert.equal(reciterIdFor('باسم الكربلائي', byName), 12);
+  assert.equal(reciterIdFor('  باسم الكربلائي ', byName), 12, 'as typed, with spaces around');
+  assert.equal(reciterIdFor('رادود جديد', byName), null, 'not in the table: left to the database');
+  assert.equal(reciterIdFor('معرّف تالف', byName), null);
+  assert.equal(reciterIdFor('غير موجود', byName), null);
+  assert.equal(reciterIdFor('', byName), null);
+  assert.equal(reciterIdFor('باسم الكربلائي', null), null);
 });

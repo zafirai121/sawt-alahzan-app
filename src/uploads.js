@@ -521,6 +521,17 @@ export function category(...texts) {
 /** The value the database keeps for a category (the website's id for the Hussaini poems). */
 export const dbCategory = (id) => (id === 'hussainiya' ? 'hussainiya_poems' : id);
 
+/**
+ * The reciters table's id for the reciter a track goes up under (as the app
+ * shows their name), so the track is on their page from the start; null when
+ * the name is not one of the table's (the database links it by name when it can).
+ */
+export function reciterIdFor(name, reciterByName) {
+  const id = reciterByName?.get(String(name ?? '').trim())?.dbId;
+  const n = Number(id);
+  return id != null && id !== '' && Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
 /** A length as the database keeps it: "4:05", "1:02:05"; "0:00" when unknown. */
 export function duration(ms) {
   const total = Math.floor((Number(ms) || 0) / 1000);

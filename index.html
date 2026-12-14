@@ -322,12 +322,16 @@
 
           <img id="fp-cover" src="" alt="" class="fp-cover" />
 
+          <!-- The title, and beside it the listeners' like and comments (src/social.js); a count under each when there is one -->
           <div class="fp-title-row">
             <div style="overflow: hidden; flex: 1; padding-left: 15px;">
               <h2 id="fp-title" class="ellipsis"></h2>
               <div id="fp-artist" class="ellipsis fp-artist" role="button" tabindex="0"></div>
             </div>
-            <button class="icon-btn fp-like" id="fp-like-btn" aria-label="المفضلة"><i class="ic" data-icon="heart"></i></button>
+            <div class="fp-social">
+              <button class="icon-btn fp-social-btn" id="fp-thumb-btn" aria-label="إعجاب" aria-pressed="false"><i class="ic" data-icon="thumbs-up"></i><span class="fp-count" id="fp-thumb-count" aria-hidden="true"></span></button>
+              <button class="icon-btn fp-social-btn" id="fp-comments-btn" aria-label="التعليقات"><i class="ic" data-icon="comment"></i><span class="fp-count" id="fp-comments-count" aria-hidden="true"></span></button>
+            </div>
           </div>
 
           <div style="width: 100%; margin-bottom: 4vh;">
@@ -346,12 +350,13 @@
             <button class="icon-btn" id="fp-repeat-btn" onclick="toggleRepeat()" aria-label="التكرار متوقف"><i class="ic" data-icon="repeat"></i></button>
           </div>
 
-          <!-- Connect a device | share, queue (as in Spotify's now-playing screen) -->
+          <!-- Connect a device | the favourites' heart | share, queue (as in Spotify's now-playing screen) -->
           <div class="fp-actions">
             <div class="fp-actions-group">
               <button class="icon-btn" id="fp-devices-btn" onclick="openDevices()" aria-label="الاتصال بجهاز آخر"><i class="ic" data-icon="devices"></i></button>
               <button class="fp-speed" id="fp-speed-btn" onclick="openSpeedSheet()" aria-label="سرعة التشغيل">1×</button>
             </div>
+            <button class="icon-btn fp-like" id="fp-like-btn" aria-label="المفضلة"><i class="ic" data-icon="heart"></i></button>
             <div class="fp-actions-group">
               <button class="icon-btn" onclick="shareCurrentTrack()" aria-label="مشاركة"><i class="ic" data-icon="share-nodes"></i></button>
               <button class="icon-btn" onclick="openQueue()" aria-label="قائمة الاستماع"><i class="ic" data-icon="queue"></i></button>
@@ -535,9 +540,28 @@
           <div style="flex: 1; overflow: hidden;">
             <div id="track-options-title" class="ellipsis" style="font-size: 18px; font-weight: bold; margin-bottom: 4px;"></div>
             <div id="track-options-artist" class="muted" style="font-size: 14px;"></div>
+            <!-- The day it went up, and who sent it when a listener did: lines kept their height while they come -->
+            <div class="to-meta">
+              <div id="track-options-date" class="to-line ellipsis"></div>
+              <div id="track-options-uploader" class="to-line ellipsis"></div>
+            </div>
           </div>
         </div>
         <div id="track-options-items" class="sheet-items"></div>
+      </div>
+    </div>
+
+    <!-- A track's comments: the newest first, 20 at a time; writing needs an account -->
+    <div id="comments-modal" class="sheet-backdrop" style="display: none;" onclick="history.back()">
+      <div id="comments-sheet" class="sheet cm-sheet" onclick="event.stopPropagation()" role="dialog" aria-modal="true" aria-labelledby="cm-title">
+        <div class="sheet-handle"></div>
+        <div class="cm-head">
+          <h3 id="cm-title">التعليقات</h3>
+          <span id="cm-count" class="muted"></span>
+        </div>
+        <div id="cm-track" class="muted cm-track ellipsis"></div>
+        <div id="cm-list" class="cm-list" aria-live="polite"></div>
+        <div id="cm-compose" class="cm-compose"></div>
       </div>
     </div>
 

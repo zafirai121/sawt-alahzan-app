@@ -936,6 +936,17 @@ button.stat-box:active { opacity: 0.7; }
 .fp-title-row h2 { font-size: 23px; font-weight: 800; margin-bottom: 4px; }
 .fp-artist { color: rgba(255,255,255,0.6); font-size: 16px; cursor: pointer; padding: 8px 0; margin: -8px 0; }
 .fp-like { font-size: 26px; }
+/* Beside the title: the listeners' like and comments, each with its count under it
+   (none for 0). The count's line is always there, so the buttons never change size,
+   and a long one ("12.3 ألف") spills past the button rather than squeezing the title */
+.fp-social { display: flex; align-items: center; flex-shrink: 0; margin-inline-start: 2px; }
+.fp-social-btn {
+  flex-direction: column; width: 44px; padding: 7px 0 0; border-radius: 12px; font-size: 24px; line-height: 1;
+  color: rgba(255,255,255,0.92); overflow: visible;
+}
+.fp-social-btn.liked { color: var(--liked); }
+.fp-count { display: block; height: 14px; margin-top: 3px; font-size: 11px; line-height: 14px; font-weight: 700; white-space: nowrap; color: rgba(255,255,255,0.72); direction: ltr; unicode-bidi: plaintext; }
+.fp-social-btn.liked .fp-count { color: var(--liked); }
 .fp-times { display: flex; justify-content: space-between; font-size: 12px; color: rgba(255,255,255,0.55); margin-top: 2px; direction: ltr; }
 /* Playback controls and progress stay left-to-right, as in every music player (they are not mirrored for RTL) */
 .fp-controls { width: 100%; display: flex; justify-content: space-between; align-items: center; margin-bottom: 4vh; direction: ltr; }
@@ -949,10 +960,15 @@ button.stat-box:active { opacity: 0.7; }
 .fp-card { width: 100%; background: rgba(255,255,255,0.07); border-radius: 16px; padding: 18px; margin-bottom: 20px; }
 #fp-lyrics-box { background: var(--np-card, rgba(255,255,255,0.07)); transition: background-color 0.8s ease; }
 
-/* Under the controls: connect a device | share, queue */
-.fp-actions { display: flex; justify-content: space-between; align-items: center; margin: -1.5vh 0 3.5vh; }
+/* Under the controls: connect a device | the favourites' heart, in the middle | share, queue */
+.fp-actions { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; margin: -1.5vh 0 3.5vh; }
+.fp-actions > .fp-actions-group:first-child { justify-self: start; }
+.fp-actions > .fp-actions-group:last-child { justify-self: end; }
 .fp-actions-group { display: flex; align-items: center; gap: 18px; }
 .fp-actions .icon-btn { font-size: 22px; padding: 8px; color: rgba(255,255,255,0.92); }
+.fp-actions .fp-like { font-size: 26px; }
+.fp-actions .icon-btn.liked { color: var(--liked); }
+@media (max-width: 359px) { .fp-actions-group { gap: 10px; } }
 /* The speed, gold when it is not as recorded */
 .fp-speed { font: inherit; font-size: 13px; font-weight: 800; line-height: 1; color: rgba(255,255,255,0.92); background: none; border: 1.5px solid rgba(255,255,255,0.5); border-radius: 6px; padding: 4px 7px; cursor: pointer; direction: ltr; }
 /* Its touch area: 8px more above and below (as tall as the device button beside it),
@@ -1068,6 +1084,8 @@ input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border: none; b
   position: fixed; inset: 0; background: rgba(0,0,0,0.8); z-index: 9999; justify-content: center; align-items: center;
   backdrop-filter: blur(5px); padding: 20px;
 }
+/* Asked from inside a sheet too (deleting a comment from the comments): over it */
+#confirm-modal { z-index: 10010; }
 .modal-card {
   background: #282828; padding: 22px; border-radius: 16px; width: 100%; max-width: 400px;
   box-shadow: 0 10px 40px rgba(0,0,0,0.5); border: 1px solid rgba(255,255,255,0.08);
@@ -1122,6 +1140,36 @@ input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border: none; b
 .sheet-handle { width: 40px; height: 5px; background: #555; border-radius: 5px; margin: 0 auto 16px; }
 .sheet-head { display: flex; align-items: center; gap: 14px; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 16px; margin-bottom: 6px; }
 .sheet-head img { width: 54px; height: 54px; border-radius: 8px; object-fit: cover; background: var(--dark-surface); }
+/* The options' head: the day it went up, who sent it (a listener's track); each line
+   keeps its height while it comes, a long name is cut with "…" */
+.to-meta { margin-top: 6px; }
+.to-line { font-size: 13px; line-height: 18px; min-height: 18px; color: var(--text-secondary); }
+
+/* ─── A track's comments (src/social.js) ─── */
+.cm-sheet { display: flex; flex-direction: column; height: 80vh; height: 80dvh; overflow: hidden; padding-bottom: calc(12px + var(--safe-bottom)); }
+.cm-head { display: flex; align-items: baseline; gap: 8px; }
+.cm-head h3 { font-size: 18px; font-weight: 800; }
+.cm-track { font-size: 13px; margin: 4px 0 10px; }
+.cm-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; border-top: 1px solid rgba(255,255,255,0.1); scrollbar-width: none; }
+.cm-list::-webkit-scrollbar { display: none; }
+.cm-item { padding: 12px 2px; border-bottom: 1px solid rgba(255,255,255,0.06); }
+.cm-meta { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.cm-author { font-size: 14px; font-weight: 700; min-width: 0; }
+.cm-time { font-size: 12px; flex-shrink: 0; }
+.cm-delete { margin-inline-start: auto; margin-block: -6px; font-size: 17px; padding: 8px; color: rgba(255,255,255,0.6); flex-shrink: 0; }
+.cm-body { font-size: 15px; line-height: 1.6; margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.cm-more { display: block; margin: 14px auto; padding: 8px 20px; border-radius: 30px; }
+.cm-wait, .cm-note { text-align: center; padding: 32px 8px; color: var(--text-secondary); font-size: 14px; line-height: 1.8; }
+.cm-wait { font-size: 26px; }
+.cm-compose { border-top: 1px solid rgba(255,255,255,0.1); padding-top: 10px; }
+.cm-write { display: flex; align-items: flex-end; gap: 6px; }
+.cm-input { margin: 0; resize: none; font-family: inherit; line-height: 1.5; padding: 10px 14px; min-height: 46px; max-height: 120px; }
+.cm-send { font-size: 22px; padding: 12px; color: var(--accent); flex-shrink: 0; }
+.cm-send:disabled { opacity: 0.35; cursor: default; }
+.cm-left { font-size: 12px; margin-top: 4px; }
+.cm-left:empty { display: none; }
+.cm-guest { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 14px; line-height: 1.6; color: var(--text-secondary); }
+.cm-guest .primary-btn { flex-shrink: 0; padding: 10px 18px; border-radius: 30px; font-weight: 700; font-size: 14px; cursor: pointer; }
 .sheet-item {
   display: flex; align-items: center; gap: 16px; width: 100%; padding: 15px 8px; background: none; border: none;
   color: #fff; font-size: 16px; font-weight: 500; cursor: pointer; text-align: right; border-radius: 10px;

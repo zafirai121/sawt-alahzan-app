@@ -4,7 +4,8 @@ import { dominantHsl, playerShades, mixHex, NEUTRAL_SHADES } from './color.js';
 import occasionBg from './assets/occasion-bg.webp';
 import BUILD from './version.json';
 import { setupRead } from './read.js';
-import { readTags, readDuration, shrinkCover, fixTag, cleanText, shownTitle, guess as guessUpload, dbCategory, extFor, countWord, checkReciter, reciterSuggestions, reciterProblem, copyIn } from './uploads.js';
+import { readTags, readDuration, shrinkCover, fixTag, cleanText, shownTitle, guess as guessUpload, dbCategory, extFor, countWord, checkReciter, reciterSuggestions, reciterProblem, copyIn, reciterIdFor } from './uploads.js';
+import { COMMENTS_PAGE, MAX_COMMENT, SOME_LISTENER, cleanName, commentBody, commentTime, mayBeListeners, readSocial, smallCount, socialError, uploadDate, uploaderName } from './social.js';
 import { LOGIN_GATE, TURNSTILE_SITE_KEY, TURNSTILE_TEST_KEY, gateAnswer, gateMessage } from './login.js';
 import { isStale, merged, retryDelay } from './refresh.js';
 import { clearAction, rememberAction, takeAction } from './pending_auth.js';
@@ -5031,10 +5032,13 @@ async function sendUpload(u) {
     const title = u.title.trim();
     const reciter = u.reciter.trim();
     const photo = reciterByName.get(reciter);
+    // On the reciter's page from the start when they are in the reciters table
+    const reciterId = reciterIdFor(reciter, reciterByName);
     const { data, error } = await supabase.from('audio_library').insert([{
       file_name: `${reciter} - ${title}.${ext}`,
       title,
       reciter_name: reciter,
+      ...(reciterId ? { reciter_id: reciterId } : {}),
       file_url: audioUrl,
       // No cover of its own: the reciter's photo, else none (shown as the microphone)
       image_url: coverUrl || (photo?.hasPhoto ? photo.image : ''),
@@ -5477,11 +5481,299 @@ function openSheet(backdropId) {
   );
 }
 
+// ═══ The listeners' side: likes, comments, who uploaded it ══════════════════
+// (src/social.js; the database's functions in supabase/social.sql)
+const SOCIAL_FRESH = 60 * 1000;
+const socialKept = new Map();     // track id → { data, at, owner }
+const socialRequests = new Map(); // track id and account → its request on the way
+const likeSending = new Set();
+// Uploaders found to be the library's own (the admin): their tracks say nothing of who sent
+// them, so no line is kept free for it. Their ids are public in audio_library already.
+const STAFF_KEY = 'sawt_staff_uploaders';
+const staffUploaders = new Set(store.get(STAFF_KEY, []).filter((x) => typeof x === 'string').slice(-20));
+function learnStaff(id) {
+  if (!id || staffUploaders.has(id)) return;
+  staffUploaders.add(id);
+  store.set(STAFF_KEY, [...staffUploaders].slice(-20));
+}
+const socialOwner = () => signedInUser()?.id || null;
+// What is known of a track (whether they liked it is the account's own: nothing of another's)
+function socialOf(track) {
+  const kept = track && socialKept.get(track.id);
+  return kept && kept.owner === socialOwner() ? kept.data : null;
+}
+function keepSocial(track, data) {
+  socialKept.set(track.id, { data, at: Date.now(), owner: socialOwner() });
+}
+function loadSocial(track, { fresh = false } = {}) {
+  const kept = socialKept.get(track.id);
+  const known = socialOf(track);
+  if (known && !fresh && Date.now() - kept.at < SOCIAL_FRESH) return Promise.resolve(known);
+  const key = `${track.id}|${socialOwner()}`;
+  if (!socialRequests.has(key)) {
+    const owner = socialOwner();
+    socialRequests.set(key, supabase.rpc('track_social', { p_track_id: Number(track.id) })
+      .then(({ data, error }) => {
+        if (error) throw error;
+        const social = readSocial(data);
+        if (!social.byUser) learnStaff(track.uploaderId);
+        if (socialOwner() === owner && !likeSending.has(track.id)) keepSocial(track, social);
+        return socialOf(track) || social;
+      })
+      .catch(() => known) // offline or failed: what was known, else nothing
+      .finally(() => socialRequests.delete(key)));
+  }
+  return socialRequests.get(key);
+}
+
+// The full player's like and comments, with their counts (none shown for 0)
+function paintSocialButtons() {
+  const t = currentTrack;
+  const s = t ? socialOf(t) : null;
+  const btn = $('fp-thumb-btn');
+  const liked = !!s?.liked;
+  btn.classList.toggle('liked', liked);
+  btn.setAttribute('aria-pressed', String(liked));
+  setIcon(btn.querySelector('.ic'), 'thumbs-up', { fill: liked });
+  $('fp-thumb-count').textContent = smallCount(s?.likes);
+  $('fp-comments-count').textContent = smallCount(s?.comments);
+  btn.setAttribute('aria-label', s?.likes ? `إعجاب، ${s.likes}` : 'إعجاب');
+  $('fp-comments-btn').setAttribute('aria-label', s?.comments ? `التعليقات، ${s.comments}` : 'التعليقات');
+}
+function refreshSocial(track) {
+  loadSocial(track).then(() => { if (currentTrack === track) paintSocialButtons(); });
+}
+
+// A guest: what needs an account, and the sign-in window
+function needAccount(what) {
+  toast(`سجّل الدخول ${what}`);
+  openAuthModal();
+}
+
+$('fp-thumb-btn').onclick = async () => {
+  const t = currentTrack;
+  if (!t) return;
+  if (!signedInUser()) { needAccount('لتتمكن من الإعجاب بالمقاطع'); return; }
+  if (likeSending.has(t.id)) return;
+  const before = socialOf(t) || readSocial(null);
+  const on = !before.liked;
+  // Shown at once; put back if the server says no
+  keepSocial(t, { ...before, liked: on, likes: Math.max(0, before.likes + (on ? 1 : -1)) });
+  paintSocialButtons();
+  likeSending.add(t.id);
+  const owner = socialOwner();
+  let answer;
+  try { answer = await supabase.rpc('set_track_like', { p_track_id: Number(t.id), p_on: on }); } catch (error) { answer = { error }; }
+  likeSending.delete(t.id);
+  if (socialOwner() !== owner) return; // another account by now: nothing of this one shows
+  if (answer.error || !answer.data) {
+    keepSocial(t, before);
+    toast(socialError(answer.error, 'like'));
+  } else {
+    keepSocial(t, { ...(socialOf(t) || before), likes: readSocial({ likes: answer.data.likes }).likes, liked: answer.data.liked === true });
+  }
+  if (currentTrack === t) paintSocialButtons();
+};
+$('fp-comments-btn').onclick = () => { if (currentTrack) openComments(currentTrack); };
+
+// The options' head: the day it went up, and "رفع بواسطة" when a listener sent it.
+// The uploader's line is kept free (its height) while it may be a listener's track,
+// so nothing moves when the answer comes; it is not there for the library's own.
+let optionsTrack = null;
+function paintUploaderLine(el, social) {
+  const name = uploaderName(social);
+  el.innerHTML = name ? `رفع بواسطة: <span dir="auto">${esc(name)}</span>` : '';
+}
+function paintOptionsMeta(track) {
+  const date = $('track-options-date');
+  const by = $('track-options-uploader');
+  const paintDate = () => {
+    const day = uploadDate(track.addedAt);
+    date.textContent = day ? `تاريخ الرفع: ${day}` : '';
+  };
+  paintDate();
+  if (track.addedAt === undefined) loadDates([track]).then(() => { if (optionsTrack === track) paintDate(); });
+  const known = socialOf(track);
+  by.hidden = known ? !known.byUser : mayBeListeners(track.uploaderId, staffUploaders) === 'no';
+  paintUploaderLine(by, known);
+  if (!by.hidden) loadSocial(track).then((s) => { if (optionsTrack === track && s) paintUploaderLine(by, s); });
+}
+
+// ─── The comments sheet ───────────────────────────────────────────────────────
+let commentsFor = null; // the track whose comments are open
+let commentsOldest = null; // the oldest comment's id shown: the next page is before it
+let commentsTurn = 0; // each opening (or new account): an answer for an earlier one is dropped
+function openComments(track) {
+  commentsFor = track;
+  commentsOldest = null;
+  commentsTurn++;
+  $('cm-track').textContent = `${track.title} — ${track.reciterName}`;
+  $('cm-list').innerHTML = `<div class="cm-wait">${icon('spinner')}</div>`;
+  paintCommentsCount();
+  paintCompose();
+  openSheet('comments-modal');
+  loadCommentsPage(track);
+  loadSocial(track).then(() => { if (commentsFor === track) paintCommentsCount(); });
+}
+const commentsOpen = () => $('comments-modal').style.display === 'flex';
+
+// Signed in, out, or into another account: whether they liked it, and what they may write or delete
+// (not when the same account's token is renewed)
+let socialSeenOwner;
+function socialAccountChanged() {
+  const owner = socialOwner();
+  if (owner === socialSeenOwner) return;
+  socialSeenOwner = owner;
+  paintSocialButtons();
+  if (currentTrack) refreshSocial(currentTrack);
+  if (commentsFor && commentsOpen()) {
+    paintCompose();
+    commentsOldest = null;
+    commentsTurn++;
+    $('cm-list').innerHTML = `<div class="cm-wait">${icon('spinner')}</div>`;
+    loadCommentsPage(commentsFor);
+  }
+}
+function paintCommentsCount() {
+  const s = commentsFor && socialOf(commentsFor);
+  $('cm-count').textContent = s?.comments ? formatCount(s.comments) : '';
+}
+// A change to a track's count of comments, wherever it shows
+function countComment(track, by) {
+  const s = socialOf(track);
+  if (s) keepSocial(track, { ...s, comments: Math.max(0, s.comments + by) });
+  if (commentsFor === track) paintCommentsCount();
+  if (currentTrack === track) paintSocialButtons();
+}
+
+async function loadCommentsPage(track) {
+  const list = $('cm-list');
+  const more = list.querySelector('.cm-more');
+  if (more) { more.disabled = true; more.innerHTML = icon('spinner'); }
+  const turn = commentsTurn;
+  let answer;
+  try {
+    answer = await supabase.rpc('track_comments_page', { p_track_id: Number(track.id), p_before: commentsOldest, p_limit: COMMENTS_PAGE });
+  } catch (error) { answer = { error }; }
+  if (commentsFor !== track || turn !== commentsTurn) return;
+  list.querySelector('.cm-wait')?.remove();
+  list.querySelector('.cm-more')?.remove();
+  if (answer.error || !Array.isArray(answer.data)) {
+    const retry = document.createElement('div');
+    retry.className = 'cm-note';
+    retry.innerHTML = `<span>${esc(socialError(answer.error, 'load'))}</span> <button class="link-btn">إعادة المحاولة</button>`;
+    retry.querySelector('button').onclick = () => { retry.remove(); loadCommentsPage(track); };
+    list.appendChild(retry);
+    return;
+  }
+  const rows = answer.data;
+  rows.forEach((c) => list.appendChild(commentRow(c)));
+  if (rows.length) commentsOldest = rows[rows.length - 1].id;
+  if (!list.querySelector('.cm-item')) {
+    list.innerHTML = '<div class="cm-note cm-empty">لا تعليقات بعد. كن أول من يعلّق</div>';
+  } else if (rows.length === COMMENTS_PAGE) {
+    const b = document.createElement('button');
+    b.className = 'outline-btn cm-more';
+    b.textContent = 'تحميل المزيد';
+    b.onclick = () => loadCommentsPage(track);
+    list.appendChild(b);
+  }
+}
+
+function commentRow(c) {
+  const row = document.createElement('div');
+  row.className = 'cm-item';
+  row.dataset.id = String(c.id);
+  const name = cleanName(c.author) || SOME_LISTENER;
+  row.innerHTML = `
+    <div class="cm-meta">
+      <span class="cm-author ellipsis"><span dir="auto">${esc(name)}</span></span>
+      <span class="cm-time muted">${esc(commentTime(c.created_at))}</span>
+      ${c.can_delete ? `<button class="icon-btn cm-delete" aria-label="حذف التعليق">${icon('trash')}</button>` : ''}
+    </div>
+    <div class="cm-body" dir="auto"></div>`;
+  row.querySelector('.cm-body').textContent = String(c.body ?? '');
+  row.querySelector('.cm-delete')?.addEventListener('click', () => confirmDeleteComment(c, row));
+  return row;
+}
+
+function confirmDeleteComment(c, row) {
+  const track = commentsFor;
+  openConfirm({
+    title: 'حذف التعليق؟', text: 'لا يمكن التراجع عن هذا.', okText: 'حذف',
+    onConfirm: async () => {
+      let answer;
+      try { answer = await supabase.rpc('delete_track_comment', { p_id: Number(c.id) }); } catch (error) { answer = { error }; }
+      if (answer.error) { toast(socialError(answer.error, 'delete')); return; }
+      if (answer.data === true) countComment(track, -1);
+      row.remove();
+      if (commentsFor === track && !$('cm-list').querySelector('.cm-item, .cm-more')) {
+        $('cm-list').innerHTML = '<div class="cm-note cm-empty">لا تعليقات بعد. كن أول من يعلّق</div>';
+      }
+      toast('حُذف التعليق');
+    },
+  });
+}
+
+// Where a comment is written: for an account; a guest is asked to sign in
+function paintCompose() {
+  const box = $('cm-compose');
+  if (!signedInUser()) {
+    box.innerHTML = `<div class="cm-guest"><span>سجّل الدخول لتكتب تعليقاً أو تعجب بالمقطع</span><button class="primary-btn cm-signin">تسجيل الدخول</button></div>`;
+    // The sign-in card is under the sheets: the comments close first
+    box.querySelector('.cm-signin').onclick = () => closeOverlayThen(() => openAuthModal());
+    return;
+  }
+  box.innerHTML = `
+    <div class="cm-write">
+      <textarea class="text-input cm-input" rows="1" maxlength="${MAX_COMMENT}" dir="auto" placeholder="أضف تعليقاً…" aria-label="تعليقك"></textarea>
+      <button class="icon-btn cm-send" aria-label="إرسال التعليق" disabled>${icon('send')}</button>
+    </div>
+    <div class="cm-left muted" aria-live="polite"></div>`;
+  const input = box.querySelector('.cm-input');
+  const send = box.querySelector('.cm-send');
+  const left = box.querySelector('.cm-left');
+  let busy = false;
+  const paint = () => {
+    const n = [...input.value].length;
+    send.disabled = busy || !commentBody(input.value);
+    left.textContent = n > MAX_COMMENT - 50 ? `${n}/${MAX_COMMENT}` : '';
+    input.style.height = 'auto';
+    input.style.height = `${Math.min(input.scrollHeight, 120)}px`;
+  };
+  input.oninput = paint;
+  send.onclick = async () => {
+    const track = commentsFor;
+    const body = commentBody(input.value);
+    if (!track || !body || busy) return;
+    busy = true;
+    send.innerHTML = icon('spinner');
+    paint();
+    let answer;
+    try { answer = await supabase.rpc('add_track_comment', { p_track_id: Number(track.id), p_body: body }); } catch (error) { answer = { error }; }
+    busy = false;
+    send.innerHTML = icon('send');
+    const row = Array.isArray(answer.data) ? answer.data[0] : answer.data;
+    if (answer.error || !row) { toast(socialError(answer.error, 'comment')); paint(); return; }
+    input.value = '';
+    paint();
+    if (commentsFor !== track) return;
+    const list = $('cm-list');
+    list.querySelector('.cm-empty')?.remove();
+    list.prepend(commentRow(row));
+    list.scrollTop = 0;
+    countComment(track, +1);
+  };
+  paint();
+}
+
 // The items of Spotify's menu, in its order
 function openTrackOptions(track, { playlist = null } = {}) {
+  optionsTrack = track;
   $('track-options-img').src = thumb(track.coverImage, 55);
   $('track-options-title').textContent = track.title;
   $('track-options-artist').textContent = track.reciterName;
+  paintOptionsMeta(track);
   const box = $('track-options-items');
   box.innerHTML = '';
   const then = (fn) => () => closeOverlayThen(fn);
@@ -5513,7 +5805,7 @@ function openTrackOptions(track, { playlist = null } = {}) {
   sheetItem(box, 'timer', 'مؤقت النوم', then(() => openSleepTimerSheet()), '', $('sleep-timer-label').textContent);
   sheetItem(box, 'clock', 'سرعة التشغيل', then(() => openSpeedSheet()), '', speedLabel(speed));
   sheetItem(box, 'radio', 'الانتقال إلى راديو المقطع', toPage(() => openRadioPage(track)));
-  sheetItem(box, 'playlist', 'عرض لائحة الشكر للمقطع', then(() => loadDetails(track).then(() => openCredits(track, reciterForTrack(track)))));
+  sheetItem(box, 'playlist', 'عرض لائحة الشكر للمقطع', then(() => Promise.all([loadDetails(track), loadSocial(track)]).then(() => openCredits(track, reciterForTrack(track)))));
   sheetItem(box, 'audio-lines', 'عرض رمز المقطع', then(() => openCodeSheet(track)));
   sheetItem(box, 'flag', 'الإبلاغ عن المقطع', then(() => openReport(track)));
   openSheet('track-options-modal');
@@ -6340,10 +6632,16 @@ function updateNowPlaying() {
   $('fp-artist').onclick = () => closeOverlayThen(() => openArtistDetail(t.reciterName));
   paintPlayerLyrics(t, t.lyrics === undefined);
   paintPlayerExtras(t);
+  paintSocialButtons();
   loadDetails(t).then(() => {
     if (currentTrack !== t) return;
     paintPlayerLyrics(t, false);
+  });
+  // The credits once both are in (who uploaded it among them), drawn once
+  Promise.all([loadDetails(t), loadSocial(t)]).then(() => {
+    if (currentTrack !== t) return;
     paintCredits(t, reciterForTrack(t));
+    paintSocialButtons();
   });
   $('ly-title').textContent = t.title;
   $('ly-artist').textContent = t.reciterName;
@@ -6440,7 +6738,8 @@ function paintPlayerExtras(t) {
 function creditRow(name, role, reciter = null) {
   const row = document.createElement('div');
   row.className = 'credit-row';
-  row.innerHTML = `<div class="credit-text"><div class="credit-name ellipsis">${esc(name)}</div><div class="credit-role">${esc(role)}</div></div>`;
+  // The name in its own direction (a listener's may be in Latin letters), the row as the page
+  row.innerHTML = `<div class="credit-text"><div class="credit-name ellipsis"><span dir="auto">${esc(name)}</span></div><div class="credit-role">${esc(role)}</div></div>`;
   if (reciter) row.appendChild(followButton(reciter, { small: true }));
   return row;
 }
@@ -6450,6 +6749,8 @@ function paintCredits(t, r) {
   box.innerHTML = '';
   if (r.name !== UNKNOWN_RECITER) box.appendChild(creditRow(r.name, 'الأداء • رادود رئيسي', r));
   (t.credits || []).forEach((c) => box.appendChild(creditRow(c.name, c.role)));
+  const by = uploaderName(socialOf(t));
+  if (by) box.appendChild(creditRow(by, 'رفع بواسطة'));
   box.appendChild(creditRow('صوت الأحزان', 'المصدر'));
   $('fp-credits-all').onclick = () => openCredits(t, r);
   paintFollowButtons();
@@ -6474,12 +6775,11 @@ function openCredits(t, r) {
   const about = [];
   if (cat) about.push(creditRow(cat.title, 'التصنيف'));
   if (t.duration) about.push(creditRow(t.duration, 'المدة'));
-  if (t.addedAt && !Number.isNaN(Date.parse(t.addedAt))) {
-    about.push(creditRow(new Date(t.addedAt).toLocaleDateString('ar', { year: 'numeric', month: 'long', day: 'numeric' }), 'تاريخ الإضافة'));
-  }
+  if (uploadDate(t.addedAt)) about.push(creditRow(uploadDate(t.addedAt), 'تاريخ الرفع'));
   about.push(creditRow(formatCount(t.listens), 'مرات الاستماع'));
   group('عن المقطع', about);
-  group('المصدر', [creditRow('صوت الأحزان', 'النشر')]);
+  const by = uploaderName(socialOf(t));
+  group('المصدر', [creditRow('صوت الأحزان', 'النشر'), ...(by ? [creditRow(by, 'رفع بواسطة')] : [])]);
   paintFollowButtons();
   openSheet('credits-modal');
 }
@@ -6820,6 +7120,7 @@ async function initAuth() {
     if (switchOwner(currentUser?.id)) ownerChanged();
     await loadProfile();
     updateProfileUI();
+    socialAccountChanged();
     if (currentUser) syncFromCloud();
   });
 
