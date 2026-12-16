@@ -11,6 +11,7 @@ import { isStale, merged, retryDelay } from './refresh.js';
 import { clearAction, rememberAction, takeAction } from './pending_auth.js';
 import { countOf, listensCount, RECITERS, tracksCount } from './counts.js';
 import { MAX_ATTEMPTS, STALL_MS, reconnectDelay, shouldRetry } from './audio_recovery.js';
+import { curvedNav } from './curved_nav.js';
 
 // Sizes that follow a card's width (cqw: the occasion, radio and mix cards):
 // older iPhones (iOS 15 and before) don't know them; there, a small helper
@@ -1288,6 +1289,9 @@ const compactCount = (n) => (n >= 1e6 ? `${oneDecimal(n / 1e6)} مليون` : n 
 // and overlays (player, sheets, modals) go on a stack mirrored in browser
 // history, so the phone's back button closes / goes back one step.
 const TABS = { home: 'home-view', search: 'search-view', library: 'library-view', downloads: 'downloads-view', profile: 'profile-view' };
+// The bottom bar's gold circle holds the open tab's icon (the library's filled, as on Spotify)
+const TAB_ICONS = ['home', 'search', 'library', 'download', 'user'];
+const mainNav = curvedNav($('main-nav'), (el, i) => setIcon(el, TAB_ICONS[i], { fill: TAB_ICONS[i] === 'library' }));
 let currentTab = 'home';
 let navStack = [];
 let ignorePops = 0;
@@ -1545,6 +1549,7 @@ function goTab(tab) {
     const ic = n.querySelector('.ic');
     if (ic.dataset.icon === 'library') setIcon(ic, 'library', { fill: open });
   });
+  mainNav.select(Object.keys(TABS).indexOf(tab));
 }
 
 window.goHome = () => { goTab('home'); if (tabDrawnAt.home !== tabStamp()) renderHome(); };
@@ -1581,7 +1586,7 @@ function libraryChanged() {
 // `source`: what the list is (a reciter, a playlist...) for "recently played";
 // `subtitle`: the line under the title; `likedMark`: a gold check on liked
 // tracks; `playList`: the whole list a row plays from, when `list` is its start
-function renderTrackList(container, list, { numbered = false, emptyText = 'لا توجد مقاطع هنا بعد', playlist = null, source = null, subtitle = null, likedMark = false, playList = null, onEdit = null } = {}) {
+function renderTrackList(container, list, { emptyText = 'لا توجد مقاطع هنا بعد', playlist = null, source = null, subtitle = null, likedMark = false, playList = null, onEdit = null } = {}) {
   container._io?.disconnect(); // the previous drawing's "load more" watcher
   container.innerHTML = '';
   if (!list.length) {
@@ -1598,8 +1603,7 @@ function renderTrackList(container, list, { numbered = false, emptyText = 'لا 
       el.dataset.trackId = track.id;
       const meta = subtitle ? esc(subtitle(track)) : [esc(track.reciterName), track.duration && `<span dir="ltr">${track.duration}</span>`].filter(Boolean).join(' • ');
       el.innerHTML = `
-        ${numbered ? `<div class="track-number">${index + 1}</div>` : ''}
-        <img src="${esc(thumb(track.coverImage, 50))}" class="track-img" alt="" loading="lazy" />
+        ${rowCover(track, 50)}
         <div class="track-info">
           <div class="track-title">${esc(track.title)}</div>
           <div class="track-artist">${meta}</div>
@@ -1630,7 +1634,18 @@ function renderTrackList(container, list, { numbered = false, emptyText = 'لا 
 }
 
 function markPlayingRows() {
-  document.querySelectorAll('.track-item').forEach((el) => el.classList.toggle('playing', !!currentTrack && el.dataset.trackId === currentTrack.id));
+  const id = currentTrack?.id;
+  document.querySelectorAll('.track-item').forEach((el) => el.classList.toggle('playing', !!id && el.dataset.trackId === id));
+  document.querySelectorAll('[data-np]').forEach((el) => el.classList.toggle('np-on', !!id && el.dataset.np === id));
+}
+
+// A track's cover in a list. The one playing is dimmed under four gold bars that
+// move while it plays and rest low while it is paused (body.np-playing), as in the
+// phone app; markPlayingRows moves them to another track
+const NP_BARS = '<span class="np-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>';
+const npOn = (t) => (currentTrack?.id === t.id ? ' np-on' : '');
+function rowCover(t, size, cls = 'track-img') {
+  return `<span class="np-cover${npOn(t)}" data-np="${esc(t.id)}"><img src="${esc(thumb(t.coverImage, size))}"${cls ? ` class="${cls}"` : ''} alt="" loading="lazy" />${NP_BARS}</span>`;
 }
 
 const sectionTitle = (text, onMore) => {
@@ -1683,6 +1698,7 @@ function showLoading() {
 
 function renderHome() {
   const container = $('sections-container');
+  paintHomeSub();
   if (!allTracks.length) return;
   container.innerHTML = '';
   tabDrawnAt.home = tabStamp();
@@ -2198,6 +2214,24 @@ function hijriDate(ms) {
   const parts = hijriFormat.formatToParts(new Date(ms));
   const n = (type) => Number(parts.find((p) => p.type === type)?.value);
   return { month: n('month'), day: n('day') };
+}
+
+// Today's hijri date in full ("7 رجب 1448 هـ"); null where the browser has no such calendar
+let hijriYearFormat;
+function hijriFull(ms = Date.now()) {
+  const d = hijriDate(ms);
+  if (!d) return null;
+  hijriYearFormat ??= new Intl.DateTimeFormat('en-u-ca-islamic-umalqura-nu-latn', { year: 'numeric' });
+  const year = hijriYearFormat.formatToParts(new Date(ms)).find((p) => p.type === 'year')?.value;
+  return `${hijriText(d)} ${year} هـ`;
+}
+
+// Under the app's name on the home screen: what it is, and today's hijri date; each
+// part kept whole, so a narrow screen puts the date on a second line
+function paintHomeSub() {
+  const keep = (text) => text.replace(/ /g, '\u00A0');
+  const today = hijriFull();
+  $('home-sub').textContent = [keep('منصة العزاء الحسيني'), today && keep(today)].filter(Boolean).join(' • ');
 }
 
 const DAY_MS = 86400000;
@@ -2813,7 +2847,7 @@ function columnsScroller(list, source = null) {
       const item = document.createElement('div');
       item.className = 'mini-row';
       item.innerHTML = `
-        <img src="${esc(thumb(t.coverImage, 48))}" alt="" loading="lazy" />
+        ${rowCover(t, 48, '')}
         <div class="mini-row-text"><div class="ellipsis">${esc(t.title)}</div><div class="ellipsis muted">${esc(t.reciterName)}${t.listens ? ` • ${listensCount(t.listens)}` : ''}</div></div>
         <button class="icon-btn row-more" aria-label="خيارات">${icon('more')}</button>`;
       clickable(item, () => playFromList(list, c * 5 + i, { source }));
@@ -2916,12 +2950,12 @@ function renderSectionPage(title, list, source) {
     iconButton('more', 'خيارات', () => openListOptions(title, list)),
   ], list, source));
 
-  // The tracks, numbered; a long list can be searched
+  // The tracks; a long list can be searched
   const box = view.querySelector('.sl-list');
   const paint = () => {
     const q = normalize((sectionQueries.get(title) || '').trim());
     const shown = q ? list.filter((t) => searchKey(t).includes(q)) : list;
-    renderTrackList(box, shown, { numbered: true, source, emptyText: 'لا توجد نتائج' });
+    renderTrackList(box, shown, { source, emptyText: 'لا توجد نتائج' });
   };
   const input = view.querySelector('.sl-search input');
   if (input) {
@@ -3025,7 +3059,7 @@ function renderListPage(title, list, playlist, source = null) {
   $('playlist-title').textContent = title;
   $('playlist-subtitle').textContent = tracksCount(list.length);
   $('playlist-search').value = '';
-  renderTrackList($('playlist-tracks'), list, { numbered: true, playlist, source });
+  renderTrackList($('playlist-tracks'), list, { playlist, source });
   $('playlist-play-all').onclick = () => playFromList(list, 0, { shuffleStart: isShuffle, source });
   // Share the list (not the hidden or the excluded: those are the listener's own settings)
   const shareBtn = $('playlist-share-btn');
@@ -3050,7 +3084,7 @@ $('playlist-search').addEventListener('input', (e) => {
   if (!playlistPage) return;
   const q = normalize(e.target.value.trim());
   const list = q ? playlistPage.list.filter((t) => searchKey(t).includes(q)) : playlistPage.list;
-  renderTrackList($('playlist-tracks'), list, { numbered: true, playlist: playlistPage.playlist, source: playlistPage.source, emptyText: 'لا توجد نتائج' });
+  renderTrackList($('playlist-tracks'), list, { playlist: playlistPage.playlist, source: playlistPage.source, emptyText: 'لا توجد نتائج' });
 });
 
 function openAllReciters() {
@@ -3076,9 +3110,62 @@ function openAllReciters() {
 }
 
 // (redrawn when the library changes: its ♡ and download show what was kept)
-window.openCategoryDetail = (cat) => openPage('category-view', () => renderCategory(cat), { library: true });
+// Each time the page is opened it shows all of the category; a reciter chosen
+// on it stays chosen while it is redrawn (a like, the library refreshed)
+window.openCategoryDetail = (cat) => {
+  const ui = { reciter: null };
+  openPage('category-view', () => renderCategory(cat, ui), { library: true });
+};
 
-function renderCategory(cat) {
+// A category's reciters, the fullest first, without "مجهول"
+function categoryReciters(list) {
+  const counts = new Map();
+  list.forEach((t) => {
+    const name = (t.reciterName || '').trim();
+    if (name && name !== UNKNOWN_RECITER) counts.set(name, (counts.get(name) || 0) + 1);
+  });
+  return [...counts].map(([name, count]) => ({ name, count }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'ar'));
+}
+
+// "الرواديد" on a category's page: big square cards, sideways. A card chosen
+// (a gold frame) shows only their tracks; tapped again, or «إلغاء الفلتر», all
+function paintCategoryReciters(box, reciters, list, ui, onChange) {
+  box.replaceChildren();
+  box.hidden = !reciters.length;
+  if (!reciters.length) return;
+  const cover = new Map();
+  list.forEach((t) => { const n = (t.reciterName || '').trim(); if (t.coverImage && !cover.has(n)) cover.set(n, t.coverImage); });
+  const head = document.createElement('div');
+  head.className = 'cat-rc-head';
+  head.innerHTML = `<h2 class="section-title">الرواديد</h2><button class="cat-rc-clear">إلغاء الفلتر ${icon('close')}</button>`;
+  const clear = head.querySelector('.cat-rc-clear');
+  const row = document.createElement('div');
+  row.className = 'horizontal-scroller cat-rc-row';
+  const cards = reciters.map((r) => {
+    const card = document.createElement('button');
+    card.className = 'cat-rc-card';
+    card.innerHTML = `<img src="${esc(thumb(reciterByName.get(r.name)?.image || cover.get(r.name), 160))}" alt="" loading="lazy" />
+      <span class="cat-rc-text"><span class="cat-rc-name">${esc(r.name)}</span><span class="cat-rc-count">${tracksCount(r.count)}</span></span>`;
+    card.onclick = () => choose(ui.reciter === r.name ? null : r.name);
+    return card;
+  });
+  const paint = () => {
+    cards.forEach((c, i) => {
+      const on = reciters[i].name === ui.reciter;
+      c.classList.toggle('chosen', on);
+      c.setAttribute('aria-pressed', String(on));
+    });
+    clear.hidden = !ui.reciter;
+  };
+  const choose = (name) => { ui.reciter = name; paint(); onChange(); };
+  clear.onclick = () => choose(null);
+  row.append(...cards);
+  box.append(head, row);
+  paint();
+}
+
+function renderCategory(cat, ui = { reciter: null }) {
   const list = allTracks.filter((t) => cat.values.includes(t.category));
   $('category-detail-name').textContent = cat.title;
   $('category-detail-stats').textContent = tracksCount(list.length);
@@ -3092,8 +3179,14 @@ function renderCategory(cat) {
     play: () => mirrorPlay($('category-play-all')), own: () => $('category-play-all'),
   });
   const source = { kind: 'category', id: cat.id };
-  renderTrackList($('category-tracks'), list, { numbered: true, source, emptyText: 'لا توجد مقاطع في هذا التصنيف بعد' });
-  $('category-play-all').onclick = () => playFromList(list, 0, { shuffleStart: isShuffle, source });
+  // Its reciters over its tracks; one chosen, its tracks are those listed and played
+  const reciters = categoryReciters(list);
+  if (!reciters.some((r) => r.name === ui.reciter)) ui.reciter = null; // gone from it since
+  const shown = () => (ui.reciter ? list.filter((t) => (t.reciterName || '').trim() === ui.reciter) : list);
+  const drawTracks = () => renderTrackList($('category-tracks'), shown(), { source, emptyText: 'لا توجد مقاطع في هذا التصنيف بعد' });
+  paintCategoryReciters($('category-reciters'), reciters, list, ui, drawTracks);
+  drawTracks();
+  $('category-play-all').onclick = () => playFromList(shown(), 0, { shuffleStart: isShuffle, source });
   // ♡ keep, download, share, ⋮, as on a track's page and in the Android app; they act on
   // the newest hundred (a category holds thousands), in the track page's size
   const newest = list.slice(0, 100);
@@ -3293,11 +3386,11 @@ function renderReciterPage(name) {
   if (!list.length) actions.querySelectorAll('.shuffle-toggle, .big-play').forEach((b) => b.remove());
   view.querySelector('.rc-top').appendChild(actions);
 
-  // Popular: numbered, how often each was heard, a check on the liked ones
+  // Popular: how often each was heard, a check on the liked ones
   const paintPopular = () => {
     const open = expandedReciters.has(name);
     renderTrackList(view.querySelector('.rc-popular'), list.slice(0, open ? 10 : 5), {
-      numbered: true, source, playList: list, likedMark: true, subtitle: (t) => formatCount(t.listens),
+      source, playList: list, likedMark: true, subtitle: (t) => formatCount(t.listens),
     });
     const toggle = view.querySelector('.rc-toggle');
     if (toggle) toggle.textContent = open ? 'عرض أقل' : 'عرض المزيد';
@@ -3934,7 +4027,7 @@ function addableRow(t, pl) {
     setIcon(b.querySelector('.ic'), added ? 'check' : 'circle-plus');
   };
   row.innerHTML = `
-    <img src="${esc(thumb(t.coverImage, 56))}" class="track-img" alt="" loading="lazy" />
+    ${rowCover(t, 56)}
     <div class="track-info"><div class="track-title">${esc(t.title)}</div><div class="track-artist">${esc(t.reciterName)}</div></div>
     <button class="icon-btn add-btn pv-icon">${icon('circle-plus')}</button>`;
   paint();
@@ -4231,7 +4324,7 @@ function renderSearchPage() {
     paintLike();
     like.onclick = async (e) => { e.stopPropagation(); await toggleLike(t); paintLike(); };
     const more = iconButton('more', 'خيارات', (e) => { e.stopPropagation(); openTrackOptions(t); }, 'icon-btn row-more');
-    const el = row(`<div class="art sp-art">${`<img src="${esc(thumb(t.coverImage, 56))}" alt="" loading="lazy" />`}</div>`, t.title, `مقطع • ${t.reciterName}`, () => openTrack(t), [more, like]);
+    const el = row(`<div class="art sp-art${npOn(t)}" data-np="${esc(t.id)}"><img src="${esc(thumb(t.coverImage, 56))}" alt="" loading="lazy" />${NP_BARS}</div>`, t.title, `مقطع • ${t.reciterName}`, () => openTrack(t), [more, like]);
     el.dataset.trackId = t.id;
     return el;
   };
@@ -4476,7 +4569,7 @@ function downloadRow(t, subtitle, end = '', onDevice = false) {
   row.className = 'track-item dl-row';
   row.dataset.trackId = t.id;
   row.innerHTML = `
-    <img src="${esc(thumb(t.coverImage, 56))}" class="track-img" alt="" loading="lazy" />
+    ${rowCover(t, 56)}
     <div class="track-info"><div class="track-title">${esc(t.title)}</div>
       <div class="track-artist">${onDevice ? `<span class="dl-mark" aria-label="منزّل">${icon('arrow-down')}</span>` : ''}${esc(subtitle)}</div></div>
     ${end}`;
@@ -6573,6 +6666,7 @@ function restoreLastTrack() {
 
 function paintPlayButtons() {
   const playing = !audio.paused;
+  document.body.classList.toggle('np-playing', playing);
   [$('mp-play-btn'), $('fp-play-btn')].forEach((b) => setIcon(b.querySelector('.ic'), playing ? 'pause' : 'play', { fill: true }));
   const td = $('td-play-btn');
   setIcon(td.querySelector('.ic'), playing && currentTrack?.id === td.dataset.trackId ? 'pause' : 'play', { fill: true });
@@ -7873,6 +7967,7 @@ autoCheckUpdate();
 countOpening();
 // The Android app's button: on Android phones only (an iPhone or a computer can't install it)
 if (webPlatform() === 'web-android') $('android-dl').hidden = false;
+paintHomeSub();
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {

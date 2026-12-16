@@ -13,7 +13,14 @@
   --liked: #DEBE4F;
   --nav-height: max(64px, 8vh);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
+  /* The bottom bar (icons only) and how far its gold circle rises over it */
+  --bar-h: 56px;
+  --bar-rise: 15px;
+  /* The mini player: 12px over the top of the bar's raised circle */
+  --mini-bottom: calc(var(--bar-h) + var(--bar-rise) + 12px + var(--safe-bottom));
 }
+/* In the "اقرأ" part its own bar, the mini player just over it */
+body.reading { --mini-bottom: calc(var(--nav-height) + var(--safe-bottom) + 6px); }
 
 * {
   box-sizing: border-box;
@@ -74,10 +81,10 @@ img#track-options-img, img#td-artist-img, img#fp-about-img, img#category-detail-
 
 .main-container {
   flex: 1; display: flex; flex-direction: column; overflow-y: auto; overflow-x: hidden;
-  padding: 10px 12px calc(var(--nav-height) + 24px + var(--safe-bottom)) 12px;
+  padding: 10px 12px calc(var(--bar-h) + var(--bar-rise) + 40px + var(--safe-bottom)) 12px;
   z-index: 1; position: relative; isolation: isolate;
 }
-body.has-player .main-container { padding-bottom: calc(var(--nav-height) + 96px + var(--safe-bottom)); }
+body.has-player .main-container { padding-bottom: calc(var(--mini-bottom) + 106px); }
 
 header { display: flex; justify-content: space-between; align-items: center; margin: 10px 0 24px; gap: 14px; }
 .page-header { justify-content: flex-start; }
@@ -265,7 +272,7 @@ header { display: flex; justify-content: space-between; align-items: center; mar
 
 .mini-col { display: flex; flex-direction: column; gap: 8px; width: 85vw; max-width: 350px; flex-shrink: 0; scroll-snap-align: start; }
 .mini-row { display: flex; align-items: center; gap: 10px; cursor: pointer; min-width: 0; }
-.mini-row > img { width: 48px; height: 48px; object-fit: cover; border-radius: 4px; flex-shrink: 0; background: var(--dark-surface); }
+.mini-row img { width: 48px; height: 48px; object-fit: cover; border-radius: 4px; flex-shrink: 0; background: var(--dark-surface); }
 .mini-row > .art { width: 48px; height: 48px; flex-shrink: 0; border-radius: 4px; font-size: 20px; }
 .row-more-space { width: 34px; flex-shrink: 0; }
 .mini-row-text { flex: 1; min-width: 0; font-size: 14px; font-weight: 600; }
@@ -313,8 +320,29 @@ header { display: flex; justify-content: space-between; align-items: center; mar
 .track-item { display: flex; align-items: center; gap: 12px; cursor: pointer; min-width: 0; }
 .track-item:active { opacity: 0.7; }
 .track-item.playing .track-title { color: var(--accent); }
-.track-number { width: 22px; text-align: center; color: var(--text-secondary); font-size: 14px; flex-shrink: 0; }
 .track-img { width: 50px; height: 50px; border-radius: 4px; object-fit: cover; flex-shrink: 0; background: var(--dark-surface); }
+/* The track playing, in a list: its cover dimmed under four gold bars, moving
+   while it plays and resting low while it is paused (as in the phone app) */
+.np-cover { position: relative; display: block; flex-shrink: 0; line-height: 0; border-radius: 4px; }
+.np-bars {
+  position: absolute; inset: 0; display: none; align-items: flex-end; justify-content: center; gap: 7%;
+  padding: 27% 21%; background: rgba(0, 0, 0, 0.5); border-radius: inherit; pointer-events: none;
+}
+.np-on > .np-bars { display: flex; }
+.np-bars i {
+  width: 11%; height: 100%; border-radius: 2px 2px 1px 1px; background: var(--accent);
+  transform-origin: bottom; transform: scaleY(0.3); transition: transform 0.28s ease;
+}
+body.np-playing .np-on > .np-bars i { animation: npBar 0.8s ease-in-out infinite alternate; }
+body.np-playing .np-on > .np-bars i:nth-child(2) { animation-duration: 0.6s; animation-delay: -0.45s; }
+body.np-playing .np-on > .np-bars i:nth-child(3) { animation-duration: 1.1s; animation-delay: -0.2s; }
+body.np-playing .np-on > .np-bars i:nth-child(4) { animation-duration: 0.75s; animation-delay: -0.6s; }
+@keyframes npBar { from { transform: scaleY(0.3); } to { transform: scaleY(1); } }
+/* Without motion: still bars of several heights while it plays */
+@media (prefers-reduced-motion: reduce) {
+  body.np-playing .np-on > .np-bars i { transform: scaleY(0.65); }
+  body.np-playing .np-on > .np-bars i:nth-child(even) { transform: scaleY(0.95); }
+}
 .track-info { display: flex; flex-direction: column; flex: 1; min-width: 0; }
 .track-title { font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 3px; }
 .track-artist { font-size: 13px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -385,6 +413,34 @@ header { display: flex; justify-content: space-between; align-items: center; mar
 .hero-text h1 { font-size: 38px; font-weight: 900; line-height: 1.15; text-shadow: 0 4px 10px rgba(0,0,0,0.5); }
 .hero-stats { color: rgba(255,255,255,0.75); font-size: 14px; margin-top: 6px; }
 .hero-content { padding: 18px 16px 0; }
+/* A category's reciters: big square cards over its tracks, the chosen one framed in gold */
+.cat-rc { margin-bottom: 22px; }
+.cat-rc[hidden] { display: none; }
+.cat-rc-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 34px; margin-bottom: 12px; }
+.cat-rc-clear {
+  display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; flex-shrink: 0;
+  border: 1px solid var(--accent); background: none; color: var(--accent); font: inherit; font-size: 13px; font-weight: 700;
+  white-space: nowrap; cursor: pointer;
+}
+.cat-rc-clear[hidden] { display: none; }
+.cat-rc-clear .ic { font-size: 14px; }
+.cat-rc-clear:active { transform: scale(0.96); }
+.cat-rc-row { gap: 12px; margin-inline: -16px; padding-inline: 16px; padding-bottom: 2px; }
+.cat-rc-card {
+  position: relative; width: 140px; height: 140px; flex-shrink: 0; border-radius: 15px; overflow: hidden; padding: 0; border: none;
+  background: var(--dark-surface); color: #fff; font: inherit; text-align: start; cursor: pointer; transition: transform 0.15s ease;
+}
+.cat-rc-card img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cat-rc-card:active { transform: scale(0.96); }
+.cat-rc-card.chosen::after { content: ''; position: absolute; inset: 0; border: 3px solid var(--accent); border-radius: inherit; pointer-events: none; }
+.cat-rc-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.cat-rc-text {
+  position: absolute; inset: auto 0 0; display: flex; flex-direction: column; gap: 1px; padding: 26px 10px 9px;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.85));
+}
+/* Two lines for a long name, rather than cutting it */
+.cat-rc-name { font-size: 14px; font-weight: 700; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.cat-rc-count { font-size: 12px; color: rgba(255, 255, 255, 0.8); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ─── Pages drawn from code: reciter, radio, daily mix ─── */
 .page-view { position: relative; margin: -10px -12px 0; min-height: 100%; }
@@ -721,7 +777,7 @@ header { display: flex; justify-content: space-between; align-items: center; mar
 .dl-reciter-count { font-size: 12px; }
 .dl-sorts { gap: 8px; margin-bottom: 14px; }
 .dl-list { margin-bottom: 34px; }
-.dl-row .track-img { width: 56px; height: 56px; border-radius: 6px; }
+.dl-row .track-img, .dl-row .np-cover { width: 56px; height: 56px; border-radius: 6px; }
 .dl-row .track-title { font-size: 16px; }
 .dl-row .track-artist { display: flex; align-items: center; gap: 6px; }
 .dl-mark {
@@ -847,7 +903,7 @@ button.stat-box:active { opacity: 0.7; }
 
 /* ─── Mini player ─── */
 .mini-player {
-  position: fixed; bottom: calc(var(--nav-height) + var(--safe-bottom) + 6px); left: 8px; right: 8px;
+  position: fixed; bottom: var(--mini-bottom); left: 8px; right: 8px;
   background: var(--np-mini, #2a2a2a); border-radius: 10px; padding: 8px 10px; display: flex; align-items: center; justify-content: space-between;
   transform: translateY(150%); transition: transform 0.3s ease, background-color 0.8s ease; z-index: 100; cursor: pointer; overflow: hidden;
   box-shadow: 0 6px 20px rgba(0,0,0,0.5);
@@ -895,6 +951,34 @@ button.stat-box:active { opacity: 0.7; }
 }
 .nav-item.active { color: var(--primary); }
 .nav-item .ic { font-size: 24px; }
+
+/* Listening's bar (curved_nav.js): dark glass (#18181B at 90%) under a faint gold
+   line, both drawn by its SVG along the notch round the open tab's gold circle;
+   icons only, each named for screen readers. Only the bar and the circle take
+   taps: what is beside the circle, over the bar, is the page's */
+.curved-nav {
+  height: calc(var(--bar-rise) + var(--bar-h) + var(--safe-bottom)); padding: var(--bar-rise) 0 var(--safe-bottom);
+  background: none; backdrop-filter: none; justify-content: center; align-items: stretch; pointer-events: none;
+}
+.cn-bar { position: absolute; inset: calc(var(--bar-rise) - 2px) 0 0; overflow: hidden; pointer-events: auto; }
+.cn-bar svg { position: absolute; top: 0; left: 0; display: block; }
+.cn-fill { fill: rgba(24, 24, 27, 0.9); }
+.cn-edge { fill: none; stroke: rgba(222, 190, 79, 0.25); stroke-width: 1; }
+.curved-nav .nav-item {
+  position: relative; flex: 1 1 0; max-width: 120px; min-width: 0; height: var(--bar-h); justify-content: center;
+  color: #A1A1AA; pointer-events: auto;
+}
+.curved-nav .nav-item .ic { transition: opacity 0.2s ease; }
+.curved-nav .nav-item.active .ic { opacity: 0; } /* it is in the circle */
+.curved-nav .nav-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -6px; border-radius: 12px; }
+.cn-circle {
+  position: absolute; top: 0; left: 0; width: 50px; height: 50px; border-radius: 50%; background: var(--gold); color: #121212;
+  display: flex; align-items: center; justify-content: center; font-size: 24px; cursor: pointer; pointer-events: auto;
+  box-shadow: 0 4px 16px rgba(222, 190, 79, 0.35);
+}
+/* The circle and the notch slide together, with a spring */
+.cn-bar svg, .cn-circle { transition: transform var(--cn-time, 0.5s) var(--cn-ease, cubic-bezier(0.34, 1.4, 0.64, 1)); will-change: transform; }
+.curved-nav.cn-still .cn-bar svg, .curved-nav.cn-still .cn-circle { transition: none; }
 
 /* ─── Full player ─── */
 .full-player {
@@ -1329,7 +1413,7 @@ button.device-row { cursor: pointer; }
 
 /* ─── Toast ─── */
 .toast {
-  position: fixed; left: 50%; bottom: calc(var(--nav-height) + 90px + var(--safe-bottom)); transform: translate(-50%, 20px);
+  position: fixed; left: 50%; bottom: calc(var(--mini-bottom) + 84px); transform: translate(-50%, 20px);
   background: #f2f2f2; color: #121212; padding: 10px 18px; border-radius: 10px; font-size: 14px; font-weight: 700;
   opacity: 0; pointer-events: none; transition: opacity 0.2s, transform 0.2s; z-index: 20000; max-width: 90vw; text-align: center;
 }
@@ -1494,8 +1578,8 @@ button.device-row { cursor: pointer; }
 }
 .up-more .muted { font-weight: 400; font-size: 13px; }
 /* The bar at the bottom: above the bottom bar (and the mini player) */
-.up-bar { position: sticky; bottom: calc(var(--nav-height) + var(--safe-bottom) + 12px); z-index: 20; margin-top: 8px; }
-body.has-player .up-bar { bottom: calc(var(--nav-height) + var(--safe-bottom) + 84px); }
+.up-bar { position: sticky; bottom: calc(var(--bar-h) + var(--bar-rise) + var(--safe-bottom) + 12px); z-index: 20; margin-top: 8px; }
+body.has-player .up-bar { bottom: calc(var(--mini-bottom) + 78px); }
 .up-bar:empty { display: none; }
 .up-bar-busy, .up-bar-off {
   height: 54px; border-radius: 999px; display: flex; align-items: center; justify-content: center; gap: 10px; padding: 0 18px;
@@ -1894,15 +1978,26 @@ body.has-player .up-bar { bottom: calc(var(--nav-height) + var(--safe-bottom) + 
 .read-dot { position: absolute; top: 1px; left: 1px; width: 11px; height: 11px; border-radius: 50%; background: #E53935; border: 2px solid var(--dark-bg); }
 /* The home screen's top: the Android app to download on the right, the account always on the left
    (where no download is offered too) */
-.home-header { display: flex; align-items: center; gap: 8px; }
-.home-header-end { display: flex; align-items: center; gap: 8px; margin-inline-start: auto; }
-.android-dl {
-  height: 38px; padding: 0 12px; border-radius: 999px; border: 1.5px solid var(--accent); background: var(--accent-soft); color: var(--accent);
-  display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 800; text-decoration: none; white-space: nowrap;
+.home-header { display: flex; align-items: center; gap: 10px; }
+/* The app's icon, its name in gold, and under it what it is and today's hijri date */
+.home-brand { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
+.home-logo { width: 40px; height: 40px; border-radius: 11px; flex-shrink: 0; }
+.home-brand-text { min-width: 0; }
+.home-name { color: var(--accent); font-size: 19px; font-weight: 800; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.home-sub {
+  color: var(--text-secondary); font-size: 11px; line-height: 1.35;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
-.android-dl[hidden] { display: none; }
-.android-dl .ic { font-size: 17px; }
-.android-dl:active { transform: scale(0.94); }
+.home-header-end { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+/* Round buttons by the account's picture: a quick upload, the Android app */
+.round-btn {
+  width: 38px; height: 38px; border-radius: 50%; padding: 0; flex-shrink: 0; cursor: pointer; text-decoration: none;
+  border: 1.5px solid transparent; background: linear-gradient(var(--dark-surface), var(--dark-surface)) padding-box, var(--gold) border-box;
+  color: var(--accent); font-size: 20px; display: inline-flex; align-items: center; justify-content: center;
+}
+.round-btn[hidden] { display: none; }
+.round-btn:active { transform: scale(0.92); }
+.android-dl .ic { font-size: 18px; }
 
 .read-app, .read-nav { display: none; }
 body.reading .read-app { display: block; }
