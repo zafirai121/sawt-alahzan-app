@@ -51,6 +51,14 @@ const commentItems = (page) => page.evaluate(() => [...document.querySelectorAll
   author: c.querySelector('.cm-meta [dir="auto"]')?.textContent || '',
   body: c.querySelector('.cm-body')?.textContent || '',
   canDelete: !!c.querySelector('.cm-delete'),
+  // the picture beside the name: the account's photo (loaded), the name's initial, or a figure
+  pic: (() => {
+    const p = c.querySelector('.cm-avatar');
+    if (!p) return 'missing';
+    if (p.tagName !== 'IMG') return 'figure';
+    if (p.dataset.photo === '1') return p.complete && p.naturalWidth > 0 ? 'photo' : 'loading';
+    return p.src.startsWith('data:image/svg') ? 'initial' : 'other';
+  })(),
 })));
 async function openComments(page) {
   await page.click('#fp-comments-btn');
@@ -571,6 +579,11 @@ async function startServer() {
     await page.click('#fp-thumb-btn');
     const at = await playerSocial(page);
     expect(at.likes === '3' && at.liked, 'liked at once (before the answer)', at);
+    const anim = await page.evaluate(() => {
+      const b = document.getElementById('fp-thumb-btn');
+      return { pop: b.classList.contains('pop'), sparks: b.querySelectorAll('.thumb-burst i').length, name: getComputedStyle(b.querySelector('.ic')).animationName };
+    });
+    expect(anim.pop && anim.sparks === 6 && anim.name === 'thumbPop', 'the thumb jumps and six sparks fly', anim);
     await L.until(() => rpcCalls(mock, 'set_track_like').length === 1);
     await L.sleep(300);
     const on = rpcCalls(mock, 'set_track_like')[0];
@@ -581,6 +594,7 @@ async function startServer() {
     await L.sleep(300);
     const off = await playerSocial(page);
     expect(off.likes === '2' && !off.liked && rpcCalls(mock, 'set_track_like')[1].body?.p_on === false, 'and off again', off);
+    expect(await page.evaluate(() => document.getElementById('fp-thumb-btn').classList.contains('unpop')), 'taken back: a small dip, no sparks');
     const heart = await page.evaluate(() => {
       const h = document.getElementById('fp-like-btn').getBoundingClientRect();
       const bar = document.querySelector('.fp-actions').getBoundingClientRect();
@@ -604,6 +618,9 @@ async function startServer() {
     expect(items.length === 20 && items[0].body === 'تعليق رقم 25' && items[0].author === 'اسم ب', 'the newest 20 first', items.slice(0, 2));
     expect(guest.more && guest.signIn && !guest.input && guest.count.includes('25'), 'a guest: "تحميل المزيد", a word to sign in, nowhere to write', guest);
     expect(items.every((c) => !c.canDelete), 'a guest deletes nothing');
+    await L.until(async () => (await commentItems(page)).every((c) => c.pic !== 'loading'), 4000);
+    const pics = (await commentItems(page)).map((c) => `${c.author}:${c.pic}`);
+    expect(pics.every((p) => p === 'اسم ب:photo' || p === 'اسم أ:initial'), 'beside each name its picture: B\'s photo, A\'s initial (no photo)', [...new Set(pics)]);
     await page.click('#cm-list .cm-more');
     await L.until(async () => (await commentItems(page)).length === 25);
     items = await commentItems(page);

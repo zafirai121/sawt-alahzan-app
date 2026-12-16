@@ -1115,6 +1115,23 @@ button.stat-box:active { opacity: 0.7; }
 .fp-social-btn.liked { color: var(--liked); }
 .fp-count { display: block; height: 14px; margin-top: 3px; font-size: 11px; line-height: 14px; font-weight: 700; white-space: nowrap; color: rgba(255,255,255,0.72); direction: ltr; unicode-bidi: plaintext; }
 .fp-social-btn.liked .fp-count { color: var(--liked); }
+/* The like, pressed: the thumb dips, jumps up tilted and lands (a spring), six sparks fly
+   out of it and the count comes up into its place; taken back, a small dip */
+.fp-social-btn .ic { display: inline-block; }
+#fp-thumb-btn { position: relative; }
+#fp-thumb-btn.pop .ic { animation: thumbPop 0.55s cubic-bezier(0.3, 1.6, 0.5, 1); }
+#fp-thumb-btn.pop .fp-count { animation: thumbCount 0.35s ease-out; }
+#fp-thumb-btn.unpop .ic { animation: thumbUnpop 0.25s ease-out; }
+.thumb-burst { position: absolute; left: 50%; top: 19px; width: 0; height: 0; pointer-events: none; }
+.thumb-burst i { position: absolute; left: -2.5px; top: -2.5px; width: 5px; height: 5px; border-radius: 50%; background: var(--liked); opacity: 0; transform: rotate(var(--a)) translateY(0); }
+.thumb-burst i:nth-child(1) { --a: 0deg; } .thumb-burst i:nth-child(2) { --a: 60deg; } .thumb-burst i:nth-child(3) { --a: 120deg; }
+.thumb-burst i:nth-child(4) { --a: 180deg; } .thumb-burst i:nth-child(5) { --a: 240deg; } .thumb-burst i:nth-child(6) { --a: 300deg; }
+#fp-thumb-btn.pop .thumb-burst i { animation: thumbSpark 0.5s ease-out 0.12s; }
+@keyframes thumbPop { 0% { transform: scale(1); } 25% { transform: scale(0.72); } 60% { transform: scale(1.32) rotate(-14deg); } 100% { transform: scale(1) rotate(0); } }
+@keyframes thumbUnpop { 50% { transform: scale(0.82); } }
+@keyframes thumbCount { from { transform: translateY(6px); opacity: 0; } }
+@keyframes thumbSpark { 0% { opacity: 1; transform: rotate(var(--a)) translateY(-12px) scale(1); } 100% { opacity: 0; transform: rotate(var(--a)) translateY(-26px) scale(0.4); } }
+@media (prefers-reduced-motion: reduce) { #fp-thumb-btn .ic, #fp-thumb-btn .fp-count, .thumb-burst i { animation: none !important; } }
 .fp-times { display: flex; justify-content: space-between; font-size: 12px; color: rgba(255,255,255,0.55); margin-top: 2px; direction: ltr; }
 /* Playback controls and progress stay left-to-right, as in every music player (they are not mirrored for RTL) */
 .fp-controls { width: 100%; display: flex; justify-content: space-between; align-items: center; margin-bottom: 4vh; direction: ltr; }
@@ -1320,7 +1337,11 @@ input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border: none; b
 .cm-track { font-size: 13px; margin: 4px 0 10px; }
 .cm-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; border-top: 1px solid rgba(255,255,255,0.1); scrollbar-width: none; }
 .cm-list::-webkit-scrollbar { display: none; }
-.cm-item { padding: 12px 2px; border-bottom: 1px solid rgba(255,255,255,0.06); }
+.cm-item { display: flex; align-items: flex-start; gap: 10px; padding: 12px 2px; border-bottom: 1px solid rgba(255,255,255,0.06); }
+/* The writer's picture beside their name: the account's photo, else the name's initial */
+.cm-avatar { width: 34px; height: 34px; border-radius: 50%; object-fit: cover; flex-shrink: 0; margin-top: 1px; background: #2a2a2a; }
+.cm-avatar-none { display: inline-flex; align-items: center; justify-content: center; font-size: 18px; color: rgba(255,255,255,0.6); }
+.cm-main { flex: 1; min-width: 0; }
 .cm-meta { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .cm-author { font-size: 14px; font-weight: 700; min-width: 0; }
 .cm-time { font-size: 12px; flex-shrink: 0; }

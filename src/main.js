@@ -5,7 +5,7 @@ import occasionBg from './assets/occasion-bg.webp';
 import BUILD from './version.json';
 import { setupRead } from './read.js';
 import { readTags, readDuration, shrinkCover, fixTag, cleanText, shownTitle, guess as guessUpload, dbCategory, extFor, countWord, checkReciter, reciterSuggestions, reciterProblem, copyIn, reciterIdFor } from './uploads.js';
-import { COMMENTS_PAGE, MAX_COMMENT, SOME_LISTENER, cleanName, commentBody, commentTime, mayBeListeners, readSocial, smallCount, socialError, uploadDate, uploaderName } from './social.js';
+import { COMMENTS_PAGE, MAX_COMMENT, SOME_LISTENER, cleanName, commentAvatar, commentBody, commentTime, mayBeListeners, readSocial, smallCount, socialError, uploadDate, uploaderName } from './social.js';
 import { LOGIN_GATE, TURNSTILE_SITE_KEY, TURNSTILE_TEST_KEY, gateAnswer, gateMessage } from './login.js';
 import { isStale, merged, retryDelay } from './refresh.js';
 import { clearAction, rememberAction, takeAction } from './pending_auth.js';
@@ -5740,6 +5740,16 @@ function needAccount(what) {
   openAuthModal();
 }
 
+// The like's animation (style.css: thumbPop, thumbSpark), from the start at each press,
+// with a short buzz when it is given
+$('fp-thumb-btn').insertAdjacentHTML('beforeend', '<span class="thumb-burst" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span>');
+function playThumb(on) {
+  const btn = $('fp-thumb-btn');
+  btn.classList.remove('pop', 'unpop');
+  void btn.offsetWidth; // so the same animation starts over
+  btn.classList.add(on ? 'pop' : 'unpop');
+  if (on) navigator.vibrate?.(10);
+}
 $('fp-thumb-btn').onclick = async () => {
   const t = currentTrack;
   if (!t) return;
@@ -5747,6 +5757,7 @@ $('fp-thumb-btn').onclick = async () => {
   if (likeSending.has(t.id)) return;
   const before = socialOf(t) || readSocial(null);
   const on = !before.liked;
+  playThumb(on);
   // Shown at once; put back if the server says no
   keepSocial(t, { ...before, liked: on, likes: Math.max(0, before.likes + (on ? 1 : -1)) });
   paintSocialButtons();
@@ -5870,18 +5881,36 @@ async function loadCommentsPage(track) {
   }
 }
 
+// A commenter's picture beside their name: their account's photo (the database's, or
+// one's own for one's own comments), else their name's initial; a listener without a
+// name, a plain figure. A photo that does not load gives way to the initial.
+function commentPicture(c, named) {
+  const photo = commentAvatar(c.avatar) || (c.mine && currentUser ? commentAvatar(avatarUrl()) : null);
+  if (!photo && !named) return Object.assign(document.createElement('span'), { className: 'cm-avatar cm-avatar-none', innerHTML: icon('user') });
+  const img = Object.assign(document.createElement('img'), { className: 'cm-avatar', alt: '', loading: 'lazy', decoding: 'async', referrerPolicy: 'no-referrer' });
+  const initial = initialAvatar(named);
+  img.onerror = () => { img.onerror = null; img.src = initial; img.dataset.photo = ''; };
+  img.dataset.photo = photo ? '1' : '';
+  img.src = photo || initial;
+  return img;
+}
+
 function commentRow(c) {
   const row = document.createElement('div');
   row.className = 'cm-item';
   row.dataset.id = String(c.id);
-  const name = cleanName(c.author) || SOME_LISTENER;
+  const named = cleanName(c.author);
+  const name = named || SOME_LISTENER;
   row.innerHTML = `
-    <div class="cm-meta">
-      <span class="cm-author ellipsis"><span dir="auto">${esc(name)}</span></span>
-      <span class="cm-time muted">${esc(commentTime(c.created_at))}</span>
-      ${c.can_delete ? `<button class="icon-btn cm-delete" aria-label="حذف التعليق">${icon('trash')}</button>` : ''}
-    </div>
-    <div class="cm-body" dir="auto"></div>`;
+    <div class="cm-main">
+      <div class="cm-meta">
+        <span class="cm-author ellipsis"><span dir="auto">${esc(name)}</span></span>
+        <span class="cm-time muted">${esc(commentTime(c.created_at))}</span>
+        ${c.can_delete ? `<button class="icon-btn cm-delete" aria-label="حذف التعليق">${icon('trash')}</button>` : ''}
+      </div>
+      <div class="cm-body" dir="auto"></div>
+    </div>`;
+  row.prepend(commentPicture(c, named));
   row.querySelector('.cm-body').textContent = String(c.body ?? '');
   row.querySelector('.cm-delete')?.addEventListener('click', () => confirmDeleteComment(c, row));
   return row;

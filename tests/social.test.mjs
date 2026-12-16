@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  MAX_COMMENT, SOME_LISTENER, cleanName, commentBody, commentTime, mayBeListeners, readSocial, smallCount,
+  MAX_COMMENT, SOME_LISTENER, cleanName, commentAvatar, commentBody, commentTime, mayBeListeners, readSocial, smallCount,
   socialError, uploadDate, uploaderName,
 } from '../src/social.js';
 
@@ -103,4 +103,17 @@ test('whether a line is kept free for "رفع بواسطة" before the answer', 
   assert.equal(mayBeListeners('admin-id', staff), 'no', 'the library\'s own');
   assert.equal(mayBeListeners('someone', staff), 'maybe');
   assert.equal(mayBeListeners('someone', null), 'maybe');
+});
+
+test('a commenter\'s photo: an https address and nothing else', () => {
+  assert.equal(commentAvatar('https://lh3.googleusercontent.com/a/abc=s96-c'), 'https://lh3.googleusercontent.com/a/abc=s96-c');
+  assert.equal(commentAvatar('  https://x.supabase.co/storage/v1/object/public/avatars/u.jpg '), 'https://x.supabase.co/storage/v1/object/public/avatars/u.jpg');
+  assert.equal(commentAvatar('http://example.com/a.png'), null, 'not https');
+  assert.equal(commentAvatar('javascript:alert(1)'), null);
+  assert.equal(commentAvatar('data:image/svg+xml,<svg/>'), null, 'an initial made here is not a photo');
+  assert.equal(commentAvatar('https://x.com/a"onerror="x'), null, 'nothing that could leave the attribute');
+  assert.equal(commentAvatar('https://x.com/a b.png'), null);
+  assert.equal(commentAvatar(`https://x.com/${'a'.repeat(1000)}`), null, 'too long');
+  assert.equal(commentAvatar(null), null);
+  assert.equal(commentAvatar(undefined), null, 'a database without the photos yet');
 });

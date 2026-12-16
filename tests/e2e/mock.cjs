@@ -70,7 +70,7 @@ function makeDb() {
       { user_id: B, id: 'pl_b', title: 'قائمة ب الخاصة', tracks: ['cloud_2496'], created_at: '2026-01-01' },
     ],
     follows: [{ follower_id: A, followed_reciter_id: 3 }, { follower_id: B, followed_reciter_id: 8 }],
-    profiles: [{ id: A, display_name: 'اسم أ', avatar_url: null }, { id: B, display_name: 'اسم ب', avatar_url: null }],
+    profiles: [{ id: A, display_name: 'اسم أ', avatar_url: null }, { id: B, display_name: 'اسم ب', avatar_url: 'https://img.test.local/avatar-b.png' }],
     // supabase/social.sql's two tables (read and written only through its functions, see rpc below)
     track_likes: [{ track_id: SOCIAL.byA, user_id: B }, { track_id: SOCIAL.byA, user_id: NAMELESS }],
     track_comments: comments,
@@ -236,7 +236,12 @@ function createMock(opts = {}) {
       const email = Object.values(USERS).find((u) => u.id === uid)?.email || '';
       return !n || n.includes('@') || n.toLowerCase() === email.split('@')[0].toLowerCase() ? null : n.slice(0, 40);
     };
-    const row = (c) => ({ id: c.id, body: c.body, created_at: c.created_at, author: safeName(c.user_id), mine: !!user && c.user_id === user.id, can_delete: !!user && (c.user_id === user.id || isAdmin) });
+    // supabase/comment_avatars.sql: the account's photo, an https address only
+    const safeAvatar = (uid) => {
+      const url = String(db.profiles.find((x) => x.id === uid)?.avatar_url || '').trim();
+      return url.length <= 1000 && /^https:\/\/[^\s"'<>\\]+$/.test(url) ? url : null;
+    };
+    const row = (c) => ({ id: c.id, body: c.body, created_at: c.created_at, author: safeName(c.user_id), mine: !!user && c.user_id === user.id, can_delete: !!user && (c.user_id === user.id || isAdmin), avatar: safeAvatar(c.user_id) });
     const id = Number(args.p_track_id);
     if (name === 'track_social') {
       const t = db.audio_library.find((x) => x.id === id);

@@ -42,6 +42,14 @@ export function cleanName(name) {
   return chars.length > MAX_NAME ? `${chars.slice(0, MAX_NAME).join('').trim()}…` : clean;
 }
 
+/** A commenter's photo as the database gives it (comment_avatars.sql): an https address
+    and nothing else, else null (their initial shows in its place) */
+export function commentAvatar(url) {
+  if (typeof url !== 'string') return null;
+  const u = url.trim();
+  return u.length <= 1000 && /^https:\/\/[^\s"'<>\\]+$/i.test(u) ? u : null;
+}
+
 /** Who it is "رفع بواسطة": their name, else «أحد المستمعين»; null for the library's own tracks */
 export function uploaderName(social) {
   if (!social?.byUser) return null;
