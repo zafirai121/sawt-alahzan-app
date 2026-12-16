@@ -358,7 +358,7 @@ body.np-playing .np-on > .np-bars i:nth-child(4) { animation-duration: 0.75s; an
 .list-actions-buttons { display: flex; align-items: center; gap: 8px; }
 .big-play {
   width: 58px; height: 58px; border-radius: 50%; border: none; cursor: pointer; flex-shrink: 0;
-  background: #FBBF24; color: #121212; font-size: 28px;
+  background: var(--gold); color: #121212; font-size: 28px;
   display: inline-flex; align-items: center; justify-content: center;
 }
 .big-play:active { transform: scale(0.95); }
