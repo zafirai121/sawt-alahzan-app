@@ -184,7 +184,6 @@
         <div id="track-detail-view" class="view overlay-view" style="display: none;">
           <!-- The cover's colour glowing down from the top, moving up with the page -->
           <div id="td-glow" class="td-glow"></div>
-          <button class="hero-back" onclick="history.back()" aria-label="رجوع"><i class="ic" data-icon="chevron-right"></i></button>
           <div class="td-body">
             <img id="td-cover" src="" alt="" class="td-cover" />
             <h1 id="td-title" class="td-title"></h1>
@@ -195,17 +194,16 @@
             <div id="td-poet" class="muted td-poet" style="display: none;"></div>
             <div id="td-meta" class="muted td-meta"></div>
 
-            <div class="list-actions" style="margin-bottom: 30px;">
-              <div class="list-actions-buttons">
-                <button class="icon-btn" id="td-like-btn" aria-label="المفضلة"><i class="ic" data-icon="heart"></i></button>
-                <button class="icon-btn" id="td-download-btn" aria-label="تنزيل"><i class="ic" data-icon="download"></i></button>
-                <button class="icon-btn" id="td-share-btn" aria-label="مشاركة"><i class="ic" data-icon="share-nodes"></i></button>
-                <button class="icon-btn" id="td-options-btn" aria-label="خيارات"><i class="ic" data-icon="more"></i></button>
+            <!-- Right to left: the previews, (+) to the favourites, download, share ... the gold shuffle and play (⋮ is over the top) -->
+            <div class="pa-row td-actions">
+              <button class="pv-thumb" id="td-thumb" aria-label="معاينات"><img id="td-thumb-img" src="" alt="" /></button>
+              <div class="pa-tools">
+                <button class="add-lib" id="td-like-btn" aria-label="إضافة إلى المفضلة"></button>
+                <button class="icon-btn pv-icon" id="td-download-btn" aria-label="تنزيل"><i class="ic" data-icon="download"></i></button>
+                <button class="icon-btn pv-icon" id="td-share-btn" aria-label="مشاركة"><i class="ic" data-icon="share-nodes"></i></button>
               </div>
-              <div class="list-actions-buttons">
-                <button class="icon-btn shuffle-toggle" onclick="toggleShuffle()" aria-label="تشغيل عشوائي"><i class="ic" data-icon="shuffle"></i></button>
-                <button class="big-play" id="td-play-btn" aria-label="تشغيل"><i class="ic" data-icon="play" data-fill></i></button>
-              </div>
+              <button class="pa-shuffle shuffle-toggle" onclick="toggleShuffle()" aria-label="تشغيل عشوائي"><i class="ic" data-icon="shuffle"></i></button>
+              <button class="big-play pa-play" id="td-play-btn" aria-label="تشغيل"><i class="ic" data-icon="play" data-fill></i></button>
             </div>
 
             <div id="td-lyrics-section" style="display: none; margin-bottom: 30px;">
@@ -215,7 +213,7 @@
 
             <div>
               <h2 class="sub-title">مقاطع مشابهة</h2>
-              <div id="td-similar-list" class="track-list"></div>
+              <div id="td-similar-list" class="track-list pa-white"></div>
             </div>
 
             <div style="margin-top: 30px;">
@@ -313,6 +311,7 @@
         <button class="icon-btn" onclick="history.back()" aria-label="رجوع" tabindex="-1"><i class="ic" data-icon="back"></i></button>
         <div class="page-bar-title ellipsis"></div>
         <div class="page-bar-end"></div>
+        <button class="page-bar-more" aria-label="خيارات" hidden><i class="ic" data-icon="more"></i></button>
       </div>
 
       <!-- Full screen player -->
@@ -458,7 +457,7 @@
         </div>
         <div class="player-controls">
           <button class="icon-btn mp-devices" onclick="openDevices()" aria-label="الاتصال بجهاز"><i class="ic" data-icon="devices"></i></button>
-          <button class="icon-btn" id="mp-like-btn" aria-label="المفضلة"><i class="ic" data-icon="heart"></i></button>
+          <button class="add-lib mp-add" id="mp-like-btn" aria-label="إضافة إلى المفضلة"></button>
           <!-- The play button inside a ring that fills in gold as the track plays -->
           <div class="mp-ring">
             <svg viewBox="0 0 46 46" aria-hidden="true">

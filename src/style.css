@@ -357,8 +357,8 @@ body.np-playing .np-on > .np-bars i:nth-child(4) { animation-duration: 0.75s; an
 .list-actions { display: flex; justify-content: space-between; align-items: center; margin-bottom: 22px; gap: 12px; }
 .list-actions-buttons { display: flex; align-items: center; gap: 8px; }
 .big-play {
-  width: 54px; height: 54px; border-radius: 50%; border: none; cursor: pointer; flex-shrink: 0;
-  background: var(--gold); color: #121212; font-size: 22px;
+  width: 58px; height: 58px; border-radius: 50%; border: none; cursor: pointer; flex-shrink: 0;
+  background: #FBBF24; color: #121212; font-size: 28px;
   display: inline-flex; align-items: center; justify-content: center;
 }
 .big-play:active { transform: scale(0.95); }
@@ -488,14 +488,97 @@ body.np-playing .np-on > .np-bars i:nth-child(4) { animation-duration: 0.75s; an
 /* The page's play button once it has reached the bar: over it, as big as on the page and
    where it was across, going up with the page until its middle is on the bar's bottom edge
    (pageScroller sets where; this, for a page without a button of its own) */
-.page-bar-end .big-play { position: absolute; top: calc(100% - 27px); left: 16px; }
+.page-bar-end .big-play { position: absolute; top: calc(100% - 29px); left: 16px; }
+
+/* The pages of a reciter, a radio or mix, an album, a playlist and a track (as the
+   phone app's): back (→) and ⋮ in 36px dark circles over the page's top, all along.
+   pageScroller sets --more-t (⋮ shrinking to 0.65, fading and rising 8px in the
+   first 40% of the way up) and --bar-a (back's circle melting into a charcoal bar
+   with the title); the bar takes taps only once it is there */
+.page-bar.chrome { opacity: 1; transform: none; pointer-events: none; background: transparent; transition: none; padding: env(safe-area-inset-top, 0px) 12px 0; gap: 0; }
+.page-bar.chrome::before { content: ''; position: absolute; inset: 0; z-index: -1; background: #18181B; opacity: var(--bar-a, 0); }
+.page-bar.chrome.show { pointer-events: auto; }
+.page-bar.chrome > .icon-btn:first-child, .page-bar-more {
+  width: 36px; height: 36px; padding: 0; border: none; border-radius: 50%; flex-shrink: 0; cursor: pointer;
+  color: #fff; font-size: 22px; display: inline-flex; align-items: center; justify-content: center; pointer-events: auto;
+}
+.page-bar.chrome > .icon-btn:first-child { visibility: visible; background: rgba(0, 0, 0, calc(0.45 * (1 - var(--bar-a, 0)))); }
+.page-bar.chrome .page-bar-title { opacity: var(--bar-a, 0); padding: 0 8px; color: #fff; }
+.page-bar.chrome .page-bar-end { min-width: 0; }
+.page-bar-more { display: none; background: rgba(0, 0, 0, 0.45); }
+.page-bar.chrome .page-bar-more {
+  display: inline-flex; opacity: calc(1 - var(--more-t, 0));
+  transform: translateY(calc(-8px * var(--more-t, 0))) scale(calc(1 - 0.35 * var(--more-t, 0)));
+}
+.page-bar.chrome .page-bar-more[hidden], .page-bar.chrome .page-bar-more.gone { visibility: hidden; pointer-events: none; }
+.page-bar.chrome > .icon-btn:first-child:active, .page-bar-more:active { scale: 0.9; }
+
+/* Their row under the title, right to left: the previews' thumbnail (30×42), 12px,
+   the white tools, then at the far left the gold shuffle and, 14px on, the gold play */
+.pa-row { display: flex; align-items: center; padding: 10px 16px 16px; position: relative; z-index: 1; }
+.pa-row .pv-thumb { width: 30px; height: 42px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.55); margin-inline-end: 12px; }
+.pa-tools { flex: 1; min-width: 0; display: flex; align-items: center; }
+.pa-tools .pv-icon { font-size: 24px; padding: 8px; color: #fff; }
+.pa-tools .pv-icon.on { color: #FBBF24; }
+.pa-shuffle {
+  position: relative; flex-shrink: 0; border: none; background: none; cursor: pointer; padding: 8px;
+  color: #FBBF24; font-size: 26px; display: inline-flex; margin-inline-end: 14px;
+}
+.pa-shuffle.on { color: #FBBF24; }
+.pa-shuffle.on::after { content: ''; position: absolute; left: 50%; bottom: 0; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: #FBBF24; }
+.pa-shuffle:active { transform: scale(0.9); }
+/* «القصائد الرائجة» bold on the right, «عرض الكل» light on the left */
+.pa-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.pa-head h2 { font-size: 20px; font-weight: 800; color: #fff; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pa-all { flex-shrink: 0; background: none; border: none; padding: 6px 0; cursor: pointer; font: inherit; font-size: 14px; font-weight: 300; color: rgba(255,255,255,0.85); white-space: nowrap; }
+.pa-all:active { opacity: 0.6; }
+/* Their rows' ⋮ in white */
+.pa-white .row-more { color: #fff; }
+/* Follow on a reciter's page: a white one-line capsule */
+.follow-btn.capsule, .follow-btn.capsule.on {
+  width: auto; max-width: 100%; height: 34px; border-radius: 17px; padding: 0 14px; border: 1px solid #fff; color: #fff; font-size: 13.5px;
+}
+.follow-btn.capsule span { overflow: hidden; text-overflow: ellipsis; }
+
+/* Spotify's (+) (see addLibButton): the white outline and plus; on, the plus turns a
+   quarter and fades, the gold fills it with a bounce (1.18, then 1), a dark ✓ is drawn
+   and a gold halo spreads out; off, it eases back. --al-t: how far in a page drawn again
+   right after has got */
+.add-lib { position: relative; width: 40px; height: 40px; padding: 8px; border: none; background: none; cursor: pointer; flex-shrink: 0; -webkit-tap-highlight-color: transparent; }
+.al-art { width: 24px; height: 24px; display: block; overflow: visible; transition: transform 0.16s ease; }
+.add-lib:active .al-art { transform: scale(0.82); }
+.al-ring { fill: none; stroke: #fff; stroke-width: 1.8; transition: stroke 0.28s ease; }
+.al-fill { fill: #FBBF24; transform-origin: 12px 12px; transform: scale(0); transition: transform 0.28s cubic-bezier(0.4, 0, 0.2, 1); }
+.al-plus { fill: none; stroke: #fff; stroke-width: 1.8; stroke-linecap: round; transform-origin: 12px 12px; transition: transform 0.28s ease, opacity 0.2s ease; }
+.al-tick { fill: none; stroke: #121212; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 16; stroke-dashoffset: 16; transition: stroke-dashoffset 0.22s ease; }
+.al-halo { position: absolute; inset: 8px; border-radius: 50%; background: #FBBF24; opacity: 0; pointer-events: none; }
+.add-lib.on .al-ring { stroke: #FBBF24; }
+.add-lib.on .al-fill { transform: scale(1); }
+.add-lib.on .al-plus { transform: rotate(90deg); opacity: 0; }
+.add-lib.on .al-tick { stroke-dashoffset: 0; }
+.add-lib.pop .al-art { animation: alPop 0.55s cubic-bezier(0.34, 1.56, 0.64, 1) var(--al-t, 0s) both; }
+.add-lib.pop .al-fill { animation: alFill 0.45s cubic-bezier(0.34, 1.56, 0.64, 1) var(--al-t, 0s) both; }
+.add-lib.pop .al-plus { animation: alPlus 0.3s ease var(--al-t, 0s) both; }
+.add-lib.pop .al-tick { animation: alTick 0.3s ease calc(var(--al-t, 0s) + 0.12s) both; }
+.add-lib.pop .al-halo { animation: alHalo 0.56s ease-out var(--al-t, 0s) both; }
+.add-lib.unpop .al-fill { animation: alFill 0.28s ease reverse var(--al-t, 0s) both; }
+.add-lib.unpop .al-plus { animation: alPlus 0.28s ease reverse var(--al-t, 0s) both; }
+.add-lib.unpop .al-ring { animation: alRing 0.28s ease reverse var(--al-t, 0s) both; }
+@keyframes alPop { 0% { transform: scale(0.82); } 45% { transform: scale(1.18); } 72% { transform: scale(0.97); } 100% { transform: scale(1); } }
+@keyframes alFill { from { transform: scale(0); } to { transform: scale(1); } }
+@keyframes alPlus { from { transform: rotate(0); opacity: 1; } to { transform: rotate(90deg); opacity: 0; } }
+@keyframes alTick { from { stroke-dashoffset: 16; } to { stroke-dashoffset: 0; } }
+@keyframes alHalo { from { opacity: 0.5; transform: scale(1); } to { opacity: 0; transform: scale(1.8); } }
+@keyframes alRing { from { stroke: #fff; } to { stroke: #FBBF24; } }
+@media (prefers-reduced-motion: reduce) { .add-lib .al-art, .add-lib .al-fill, .add-lib .al-plus, .add-lib .al-tick, .add-lib .al-halo, .add-lib .al-ring { animation: none !important; } }
+.mp-add { width: 38px; height: 38px; padding: 8px 7px; }
+.mp-add .al-art { width: 22px; height: 22px; }
 
 /* Collections (likes, downloads, a playlist): Spotify's playlist page */
 .cl-top {
   background: linear-gradient(180deg, var(--deep, #4A4A4A) 0%, color-mix(in srgb, var(--deep, #4A4A4A) 55%, #121212) 55%, #121212 100%);
-  padding: max(6px, env(safe-area-inset-top)) 16px 4px; transition: background 0.6s ease;
+  padding: calc(env(safe-area-inset-top, 0px) + 56px) 16px 4px; transition: background 0.6s ease;
 }
-.cl-back { font-size: 24px; margin: 0 -8px 0 0; }
 .cl-cover { width: min(62vw, 300px); margin: 0 auto 24px; box-shadow: 0 18px 40px rgba(0,0,0,0.5); }
 .cl-cover .art { width: 100%; aspect-ratio: 1; border-radius: 4px; font-size: min(20vw, 100px); }
 .cl-title { font-size: 28px; font-weight: 900; line-height: 1.25; margin-bottom: 10px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
@@ -570,17 +653,7 @@ body.np-playing .np-on > .np-bars i:nth-child(4) { animation-duration: 0.75s; an
 }
 .rc-top { padding-top: 10px; margin-bottom: 8px; }
 .rc-listens { padding: 0 16px; font-size: 14px; color: rgba(255,255,255,0.7); }
-.rc-top .pv-actions { padding-top: 12px; }
-/* The reciter's actions, the same on every phone (the narrow phones' squeeze is not needed
-   with four of them): the page's 16px edges, as the listens above and the titles below, and
-   16px between what is seen on either side, the previews' cover and «متابعة», the shuffle's
-   arrows and play. The shuffle keeps a 44px touch area around its 24px icon (11px of it
-   on either side of the arrows, so 5px more makes the 16px to play). */
-.rc-top .pv-actions { gap: 0; padding-inline: 16px; }
-.rc-top .pv-thumb { margin-inline-end: 16px; }
-.rc-top .pv-actions .follow-btn:not(.small) { width: 84px; height: 32px; font-size: 13.5px; }
-.rc-top .pv-actions .follow-btn.on:not(.small) { width: 58px; }
-.rc-top .shuffle-toggle { width: 44px; height: 44px; padding: 0; font-size: 24px; margin-inline-end: 5px; }
+.rc-top .pa-row { padding-bottom: 18px; }
 .release-row { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; cursor: pointer; }
 .release-row:active { opacity: 0.75; }
 .release-row > img { width: 84px; height: 84px; border-radius: 4px; object-fit: cover; flex-shrink: 0; background: var(--dark-surface); }
@@ -637,17 +710,31 @@ body.np-playing .np-on > .np-bars i:nth-child(4) { animation-duration: 0.75s; an
 .radio-label.m { font-size: 8cqw; }
 .radio-label.s { font-size: 6.8cqw; }
 .radio-card-title { font-size: 16px; font-weight: 700; margin-bottom: 4px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.rd-top { position: relative; background: var(--pastel, #C9A55A); padding-top: max(10px, env(safe-area-inset-top)); transition: background-color 0.6s ease; }
-.rd-top .faces { width: 100%; max-width: 420px; margin: 0 auto; aspect-ratio: 1.55; }
-.rd-top .face.big { top: 2cqw; }
+.rd-top { position: relative; overflow: hidden; background: var(--pastel, #C9A55A); padding-top: calc(env(safe-area-inset-top, 0px) + 56px); transition: background-color 0.6s ease; }
+/* The faces (as the phone app's RadioCollageHeader): 180px in the middle (a 172px photo in a
+   4px ring of the colour behind it), over the two others, 118px, 96px out on either side;
+   less on the narrowest phones. They go up at half the page's speed */
+.rd-collage { position: relative; height: 200px; will-change: transform; }
+.rd-face { position: absolute; top: 50%; left: 50%; border-radius: 50%; overflow: hidden; background: var(--dark-surface); }
+.rd-face img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: 50%; }
+.rd-face.big { z-index: 1; width: 180px; height: 180px; margin: -90px 0 0 -90px; padding: 4px; background: var(--pastel, #C9A55A); }
+.rd-face.left, .rd-face.right { z-index: 0; width: 118px; height: 118px; margin: -59px 0 0 -59px; }
+.rd-face.left { transform: translateX(-96px); }
+.rd-face.right { transform: translateX(96px); }
+@media (max-width: 339px) {
+  .rd-collage { height: 168px; }
+  .rd-face.big { width: 148px; height: 148px; margin: -74px 0 0 -74px; padding: 3.5px; }
+  .rd-face.left, .rd-face.right { width: 102px; height: 102px; margin: -51px 0 0 -51px; }
+  .rd-face.left { transform: translateX(-82px); }
+  .rd-face.right { transform: translateX(82px); }
+}
 .rd-title {
   padding: 14px 16px; font-size: 44px; font-weight: 900; line-height: 1.1; color: #fff; text-shadow: 0 3px 12px rgba(0,0,0,0.3);
   background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--deep, #7A5232) 35%, transparent));
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 .rd-details { background: linear-gradient(180deg, var(--deep, #7A5232), #121212); }
-.mx-top { background: linear-gradient(180deg, var(--deep, #333), #121212); padding: max(6px, env(safe-area-inset-top)) 16px 0; }
-.mx-top > .icon-btn { font-size: 24px; margin-inline-start: -8px; }
+.mx-top { background: linear-gradient(180deg, var(--deep, #333), #121212); padding: calc(env(safe-area-inset-top, 0px) + 56px) 16px 0; }
 .mx-cover { width: min(64vw, 300px); margin: 0 auto 22px; box-shadow: 0 18px 40px rgba(0,0,0,0.5); }
 .mx-cover .art { width: 100%; aspect-ratio: 1; border-radius: 4px; }
 .mx-details { padding: 0 0 10px; }
@@ -655,8 +742,6 @@ body.np-playing .np-on > .np-bars i:nth-child(4) { animation-duration: 0.75s; an
 /* Track page */
 .overlay-view { position: relative; margin: -10px -12px 0; min-height: 100%; }
 /* Its back button stays on top as the page goes up, until the bar comes down over it (as the phone app's) */
-#track-detail-view > .hero-back { position: sticky; top: 14px; margin: 14px 10px -56px auto; transition: opacity 0.2s ease; }
-.bar-shown #track-detail-view > .hero-back { opacity: 0; pointer-events: none; }
 .td-glow {
   position: absolute; top: 0; left: 0; right: 0; height: 680px; z-index: 0; pointer-events: none; --glow: #4a4a4a;
   background: linear-gradient(180deg, var(--glow) 0%, color-mix(in srgb, var(--glow) 78%, transparent) 30%,
@@ -665,8 +750,7 @@ body.np-playing .np-on > .np-bars i:nth-child(4) { animation-duration: 0.75s; an
 }
 .td-poet { font-size: 15px; margin-bottom: 4px; }
 .td-body { position: relative; z-index: 1; padding: 64px 18px 0; }
-/* Six buttons in a row: side by side, as on Android, so they fit a 320px phone */
-.td-body .list-actions-buttons { gap: 2px; }
+.td-actions { padding: 0 0 30px; }
 .td-cover {
   width: 72vw; max-width: 340px; aspect-ratio: 1; border-radius: 12px; object-fit: cover; display: block;
   margin: 0 auto 30px; box-shadow: 0 24px 60px rgba(0,0,0,0.55); background: var(--dark-surface);
@@ -1479,7 +1563,6 @@ button.device-row { cursor: pointer; }
   .rc-hero { height: 62vh; min-height: 0; }
   .td-cover { width: min(72vw, 340px, 56vh); }
   .cl-cover, .mx-cover { width: min(62vw, 300px, 52vh); }
-  .rd-top .faces { max-width: min(420px, 72vh); }
   .fp-scroll { display: grid; grid-template-columns: minmax(0, 0.85fr) minmax(0, 1fr); column-gap: 5vw; align-content: start; }
   .fp-scroll > * { grid-column: 2; max-width: none; }
   .fp-scroll > .fp-bg { grid-column: auto; } /* the colour behind the whole player */
@@ -1699,24 +1782,22 @@ body.has-player .up-bar { bottom: calc(var(--mini-bottom) + 78px); }
 
 /* ─── "Show all": a track page's layout (the first cover as a card, its colour glowing behind) ─── */
 .sl-glow { height: 640px; }
-.sl-head { position: relative; z-index: 1; padding: calc(env(safe-area-inset-top, 0px) + 6px) 18px 0; }
-.sl-back { font-size: 24px; margin-inline-start: -8px; }
+.sl-head { position: relative; z-index: 1; padding: calc(env(safe-area-inset-top, 0px) + 56px) 18px 0; }
 .sl-cover { margin-top: 6px; }
 .sl-title {
   font-size: 26px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 .sl-whose > div { min-width: 0; }
 .sl-app .s-disc { width: 32px; height: 32px; }
-.sl-head + .pv-actions, .sl-search, .sl-list { position: relative; z-index: 1; }
-.sl-head + .pv-actions { padding: 20px 18px 18px; }
+.sl-search, .sl-list { position: relative; z-index: 1; }
+.sl-head + .pa-row { padding: 20px 18px 18px; }
 .sl-search { padding: 0 18px 10px; }
 .sl-list { padding: 4px 18px 0; }
 .sl-more { position: relative; z-index: 1; padding-top: 30px; }
 .sl-more:empty { display: none; }
 @media (max-width: 359px) {
   .sl-head { padding-inline: 16px; }
-  .sl-head + .pv-actions { padding-inline: 16px; gap: 0; }
-  .sl-head + .pv-actions .pv-icon { font-size: 22px; padding: 6px; }
+  .sl-head + .pa-row { padding-inline: 16px; }
   .sl-search { padding-inline: 16px; }
   .sl-list { padding-inline: 16px; }
 }

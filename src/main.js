@@ -1331,7 +1331,7 @@ let onPageScroll = null;
 let scrollFrame = 0;
 function startPageScroll(viewId) {
   onPageScroll = viewScroll[viewId] || plainBar(viewId);
-  $('page-bar').classList.remove('show');
+  $('page-bar').classList.remove('show', 'chrome');
   document.body.classList.remove('bar-shown');
   onPageScroll?.(mainEl().scrollTop, true);
 }
@@ -1374,14 +1374,27 @@ function plainBar(viewId) {
 // on up with the page until its middle is on the bar's bottom edge, and stops there
 // `shrink`: the page's cover, shrinking as the page goes up (see shrinkOnScroll);
 // the bar comes as soon as it is gone
-function pageScroller({ title, color, at, play = null, own = null, extra = null, back = true, shrink = null }) {
+// `chrome`: the pages of a reciter, a radio or mix, an album, a playlist and a
+// track (as the phone app's): back (→) and ⋮ over the page's top in dark circles,
+// all along; as the page goes up (its top going under the bar, all of it once
+// the page has scrolled `end()`), ⋮
+// shrinks to 0.65, fades and rises 8px in the first 40% of the way, then takes
+// no tap; then back's circle melts into a charcoal bar with the title.
+// `more`: what ⋮ opens (its options, sharing among them)
+function pageScroller({ title, color, at, play = null, own = null, extra = null, back = true, shrink = null, chrome = null }) {
   const bar = $('page-bar');
+  const more = bar.querySelector('.page-bar-more');
   const handler = (top, init) => {
     if (init) {
       bar.querySelector('.page-bar-title').textContent = title;
-      bar.style.background = color();
+      bar.style.background = chrome ? '' : color();
       bar.classList.toggle('no-back', !back);
+      bar.classList.toggle('chrome', !!chrome);
       bar.querySelector('.page-bar-end').replaceChildren(...(play ? [play()] : []));
+      more.hidden = !chrome?.more;
+      more.onclick = chrome?.more ? (e) => { e.stopPropagation(); chrome.more(); } : null;
+      if (chrome) bar.setAttribute('aria-hidden', 'false');
+      bar.querySelector('.icon-btn').tabIndex = chrome ? 0 : -1;
     }
     const cover = shrink?.();
     const coverGone = cover ? shrinkOnScroll(cover, top) : false;
@@ -1391,10 +1404,24 @@ function pageScroller({ title, color, at, play = null, own = null, extra = null,
     // (not its box, which slides a little while it comes and goes)
     const r = ownPlay?.getBoundingClientRect();
     const reached = !!r && r.width > 0 && r.top <= bar.offsetHeight;
-    const show = top > at() || coverGone || reached;
+    let show = top > at() || coverGone || reached;
+    if (chrome) {
+      const p = Math.min(Math.max(top / Math.max(chrome.end(), 1), 0), 1);
+      const t = Math.min(p / 0.4, 1);
+      const solid = Math.min(Math.max((p - 0.65) / 0.3, 0), 1);
+      bar.style.setProperty('--more-t', t.toFixed(3));
+      bar.style.setProperty('--bar-a', solid.toFixed(3));
+      const gone = t >= 1;
+      if (gone !== more.classList.contains('gone')) {
+        more.classList.toggle('gone', gone);
+        more.tabIndex = gone ? -1 : 0;
+        more.setAttribute('aria-hidden', String(gone));
+      }
+      show = solid > 0.5 || reached;
+    }
     if (show !== bar.classList.contains('show')) {
       bar.classList.toggle('show', show);
-      bar.setAttribute('aria-hidden', String(!show));
+      if (!chrome) bar.setAttribute('aria-hidden', String(!show));
       document.body.classList.toggle('bar-shown', show); // the page's own back goes, the bar has one
     }
     if (barPlay) {
@@ -1409,7 +1436,7 @@ function pageScroller({ title, color, at, play = null, own = null, extra = null,
     }
     extra?.(top);
   };
-  handler.recolor = () => { if (onPageScroll === handler) bar.style.background = color(); };
+  handler.recolor = () => { if (onPageScroll === handler && !chrome) bar.style.background = color(); };
   return handler;
 }
 
@@ -2907,7 +2934,6 @@ function renderSectionPage(title, list, source) {
   view.innerHTML = `
     <div class="td-glow sl-glow"></div>
     <div class="sl-head">
-      <button class="icon-btn sl-back" onclick="history.back()" aria-label="رجوع">${icon('back')}</button>
       <img src="${esc(thumb(cover?.coverImage, 340))}" alt="" class="td-cover sl-cover" />
       <h1 class="td-title sl-title">${esc(title)}</h1>
       ${reciter
@@ -2919,16 +2945,14 @@ function renderSectionPage(title, list, source) {
     ${list.length > 12 ? `<div class="sl-search"><div class="search-input-container">
       <input type="search" class="search-input dark" placeholder="ابحث في هذه القائمة" autocomplete="off" />
       <i class="ic search-icon" data-icon="search" style="color: rgba(255,255,255,0.6);"></i></div></div>` : ''}
-    <div class="track-list pv-list sl-list"></div>
+    <div class="track-list pv-list sl-list pa-white"></div>
     <div class="sl-more"></div>`;
   if (reciter) clickable(view.querySelector('.sl-whose'), () => openArtistDetail(reciter.name));
 
-  // Previews, keep, download, share, ⋮ ... shuffle, play (as on a track's page)
-  view.querySelector('.pv-actions-slot').replaceWith(actionsRow([
-    previewsThumb(cover?.coverImage, { title, ids: list.map((t) => t.id) }),
-    saveListButton(title, list), downloadButton(list),
+  // Right to left: the previews, (+), download, share ... the gold shuffle and play (⋮ is over the top)
+  view.querySelector('.pv-actions-slot').replaceWith(pageActions(previewsThumb(cover?.coverImage, { title, ids: list.map((t) => t.id) }), [
+    addLibButton(`keep:${title}`, lib.playlists.some((p) => p.name === title), () => toggleSavedList(title, list)), downloadButton(list),
     iconButton('share-nodes', 'مشاركة', () => share(`${title} | صوت الأحزان`, playlistText(title, list), APP_URL)),
-    iconButton('more', 'خيارات', () => openListOptions(title, list)),
   ], list, source));
 
   // The tracks; a long list can be searched
@@ -2972,8 +2996,9 @@ function renderSectionPage(title, list, source) {
   const handler = pageScroller({
     title, color: () => color, at: () => head.offsetHeight - barHeight() * 1.2,
     play: () => playAllButton(list, source, 'big-play'),
-    own: () => view.querySelector('.pv-actions .big-play'),
+    own: () => view.querySelector('.pa-play'),
     shrink: () => view.querySelector('.sl-cover'),
+    chrome: { end: () => head.offsetHeight - barHeight(), more: () => openListOptions(title, list) },
   });
   if (cover) withShades(cover, (sh) => {
     if (view._token !== token) return;
@@ -3222,6 +3247,12 @@ function followButton(reciter, { small = false } = {}) {
   return b;
 }
 
+// The top of a radio page: three faces in circles, the biggest in the middle over
+// the others in a ring of the colour behind it, the two others behind it on
+// either side, whole (as the phone app's RadioCollageHeader)
+const collageHtml = (urls) => `<div class="rd-collage">${[urls[1], urls[2], urls[0]].map((u, i) => (u !== undefined
+  ? `<span class="rd-face ${['left', 'right', 'big'][i]}"><img src="${esc(thumb(u, i === 2 ? 360 : 240))}" alt="" /></span>` : '')).join('')}</div>`;
+
 // Three faces in circles: the biggest in the middle, the others behind it on either side
 const facesHtml = (urls) => `<div class="faces">${[urls[1], urls[2], urls[0]].map((u, i) => (u !== undefined
   ? `<img class="face ${['left', 'right', 'big'][i]}" src="${esc(thumb(u, i === 2 ? 240 : 160))}" alt="" loading="lazy" />` : '')).join('')}</div>`;
@@ -3263,6 +3294,13 @@ function keepButton(title, list, kept) {
   };
   return b;
 }
+// The same, as the animated (+)
+function keepAddButton(title, list, kept) {
+  return addLibButton(`keep:${title}`, !!kept, async () => {
+    if (kept) { if (await deletePlaylist(kept)) toast('أُزيل من مكتبتك'); }
+    else { await createPlaylist(title, list.map((t) => t.id)); toast('حُفظ في مكتبتك'); }
+  });
+}
 function downloadButton(list) {
   const all = list.length > 0 && list.every((t) => lib.downloads.has(t.id));
   const b = document.createElement('button');
@@ -3284,6 +3322,75 @@ function actionsRow(start, list, source, end = []) {
   spacer.className = 'pv-spacer';
   row.append(...start, spacer, ...end, shuffle, playAllButton(list, source));
   return row;
+}
+
+// A page's row under its title (as the phone app's), right to left: the
+// previews' thumbnail, then `tools` (white), and at the far left the gold
+// shuffle (a gold dot under it while it is on) and, 14px on, the gold play
+// button (58px). No ⋮ and nothing to share here on a reciter's: ⋮ is over the top
+function pageActions(thumbEl, tools, list, source) {
+  const row = document.createElement('div');
+  row.className = 'pa-row';
+  const shuffle = document.createElement('button');
+  shuffle.className = `pa-shuffle shuffle-toggle${isShuffle ? ' on' : ''}`;
+  shuffle.setAttribute('aria-label', 'تشغيل عشوائي');
+  shuffle.setAttribute('aria-pressed', String(isShuffle));
+  shuffle.innerHTML = icon('shuffle');
+  shuffle.onclick = () => toggleShuffle();
+  const box = document.createElement('div');
+  box.className = 'pa-tools';
+  box.append(...tools);
+  row.append(...(thumbEl ? [thumbEl] : []), box, shuffle, playAllButton(list, source, 'big-play pa-play'));
+  return row;
+}
+
+// Spotify's (+): a white outlined circle with a plus. Tapped, it draws in to
+// 0.82 (a light tick on a phone that has one); on, the plus turns a quarter and
+// fades, the circle fills gold with a bounce up to 1.18 and back, a dark ✓ is
+// drawn in it and a gold halo spreads out and fades; off, it eases back to the
+// outline. A page drawn again right after (it lists what changed) goes on with
+// the same animation, where it had got to. `key`: what it keeps (one per page)
+const ADD_LIB_ART = `<span class="al-halo"></span><svg class="al-art" viewBox="0 0 24 24" aria-hidden="true">
+  <circle class="al-ring" cx="12" cy="12" r="10.1" /><circle class="al-fill" cx="12" cy="12" r="11" />
+  <path class="al-plus" d="M7.6 12h8.8M12 7.6v8.8" /><path class="al-tick" d="M7.3 12.4l3.2 3.1 6.2-6.4" /></svg>`;
+let addLibNow = null; // { key, on, at }: the last tap, for the button drawn again after it
+function playAddLib(b, on, since = 0) {
+  b.classList.remove('pop', 'unpop');
+  b.style.setProperty('--al-t', `-${since}ms`);
+  void b.offsetWidth; // restart the animation
+  b.classList.add(on ? 'pop' : 'unpop');
+}
+function paintAddLib(b, on, labels) {
+  b.classList.toggle('on', on);
+  b.setAttribute('aria-pressed', String(on));
+  b.setAttribute('aria-label', on ? labels[1] : labels[0]);
+}
+function addLibButton(key, on, onToggle, labels = ['حفظ في مكتبتك', 'في مكتبتك']) {
+  const b = document.createElement('button');
+  b.className = 'add-lib';
+  b.innerHTML = ADD_LIB_ART;
+  paintAddLib(b, on, labels);
+  const since = addLibNow?.key === key && addLibNow.on === on ? Date.now() - addLibNow.at : Infinity;
+  if (since < 700) playAddLib(b, on, since);
+  b.onclick = (e) => {
+    e.stopPropagation();
+    navigator.vibrate?.(8);
+    on = !on;
+    addLibNow = { key, on, at: Date.now() };
+    paintAddLib(b, on, labels);
+    playAddLib(b, on);
+    onToggle();
+  };
+  return b;
+}
+
+// Follow on a reciter's page: a white one-line capsule, "متابعة" then "تتم المتابعة"
+function followCapsule(reciter) {
+  const b = followButton(reciter);
+  b.classList.add('capsule');
+  delete b.dataset.state;
+  paintFollowButton(b);
+  return b;
 }
 const iconButton = (name, label, onClick, cls = 'icon-btn pv-icon') => {
   const b = document.createElement('button');
@@ -3327,13 +3434,12 @@ function renderReciterPage(name) {
       <div class="rc-photo"><img src="${esc(thumb(photo, 640))}" alt="" /></div>
       <div class="rc-shade"></div>
       <div class="rc-darken"></div>
-      <button class="hero-back" onclick="history.back()" aria-label="رجوع">${icon('chevron-right')}</button>
       <h1 class="rc-name">${esc(name)}</h1>
     </div>
     <div class="rc-top">
       <div class="rc-listens">${esc(listens)}</div>
     </div>
-    ${list.length ? `<section class="pv-section"><h2 class="sub-title">القصائد الرائجة</h2><div class="track-list rc-popular"></div>
+    ${list.length ? `<section class="pv-section"><div class="pa-head"><h2>القصائد الرائجة</h2><button class="pa-all">عرض الكل</button></div><div class="track-list rc-popular pa-white"></div>
       ${list.length > 5 ? '<div class="pv-center"><button class="pill-btn rc-toggle"></button></div>' : ''}</section>` : '<div class="empty-state">لا توجد قصائد لهذا الرادود بعد</div>'}
     ${releases.length ? `<section class="pv-section rc-releases">
       <div class="section-head"><h2 class="section-title">الإصدارات الرائجة</h2><button class="link-btn rc-releases-all">عرض الكل</button></div>
@@ -3360,12 +3466,13 @@ function renderReciterPage(name) {
     </section>
     ${fans.length ? '<section class="pv-section rc-fans"><h2 class="sub-title">المعجبون يحبون أيضاً</h2></section>' : ''}`;
 
-  // Listens, then the actions: previews, follow ... shuffle, play (no share and no ⋮ here)
-  const rcThumb = list.length ? [previewsThumb(photo, { title: name, reciter: name })] : [];
-  const actions = actionsRow([...rcThumb, followButton(r)], list, source);
+  // Listens, then right to left: the previews, the follow capsule ... the gold shuffle and play
+  // (sharing is in ⋮ over the photo)
+  const actions = pageActions(list.length ? previewsThumb(photo, { title: name, reciter: name }) : null, [followCapsule(r)], list, source);
   // No tracks of theirs: nothing to shuffle or play, so neither button (the follow stays)
   if (!list.length) actions.querySelectorAll('.shuffle-toggle, .big-play').forEach((b) => b.remove());
   view.querySelector('.rc-top').appendChild(actions);
+  view.querySelector('.pa-all')?.addEventListener('click', () => openSectionPage(`القصائد الرائجة لـ ${name}`, list, source));
 
   // Popular: how often each was heard, a check on the liked ones
   const paintPopular = () => {
@@ -3423,7 +3530,7 @@ function renderReciterPage(name) {
   }
 
   // About: the photo, the name, the listens, follow, and the bio
-  view.querySelector('.rc-about-follow').appendChild(followButton(r));
+  view.querySelector('.rc-about-follow').appendChild(followCapsule(r));
   const bio = view.querySelector('.rc-bio');
   const paintBio = (text) => { bio.textContent = text || `قصائد ${name} على صوت الأحزان: ${formatCount(list.length)} قصيدة.`; };
   paintBio(reciterBios.get(r.dbId));
@@ -3438,6 +3545,9 @@ function renderReciterPage(name) {
     title: name,
     color: () => tint,
     at: () => hero.offsetHeight - barHeight(),
+    play: list.length ? () => playAllButton(list, source, 'big-play') : null,
+    own: () => view.querySelector('.pa-play'),
+    chrome: { end: () => hero.offsetHeight - barHeight(), more: () => openReciterOptions(name) },
     extra: (top) => {
       const h = hero.offsetHeight || 1;
       view.querySelector('.rc-photo').style.transform = `translateY(${Math.min(top, h) * 0.5}px)`;
@@ -3516,8 +3626,7 @@ function renderRadioPage(seed) {
 
   view.innerHTML = `
     <div class="rd-top">
-      <button class="pv-round-back" onclick="history.back()" aria-label="رجوع">${icon('back')}</button>
-      ${facesHtml(facesOf(names, radio))}
+      ${collageHtml(facesOf(names, radio))}
       <h1 class="rd-title">${esc(title)}</h1>
     </div>
     <div class="pv-details rd-details">
@@ -3528,13 +3637,13 @@ function renderRadioPage(seed) {
       <div class="muted pv-line">${totalDuration(radio)} • ${tracksCount(radio.length)}</div>
     </div>
     <div class="pv-actions-slot"></div>
-    <div class="track-list pv-list"></div>
+    <div class="track-list pv-list pa-white"></div>
     ${more.length >= 2 ? '<section class="pv-section"><h2 class="pv-big-title">قد يعجبك أيضاً</h2><div class="pv-grid rd-more"></div></section>' : ''}`;
 
-  view.querySelector('.pv-actions-slot').replaceWith(actionsRow([
-    previewsThumb(seed.coverImage, { title, ids: radio.map((t) => t.id) }, 'var(--pastel)'), keepButton(title, radio, kept), downloadButton(radio),
+  // Right to left: the previews, (+), download, share ... the gold shuffle and play (⋮ is over the top)
+  view.querySelector('.pv-actions-slot').replaceWith(pageActions(previewsThumb(seed.coverImage, { title, ids: radio.map((t) => t.id) }), [
+    keepAddButton(title, radio, kept), downloadButton(radio),
     iconButton('share-nodes', 'مشاركة', () => share(`${title} | صوت الأحزان`, playlistText(title, radio), APP_URL)),
-    iconButton('more', 'خيارات', () => openTrackOptions(seed)),
   ], radio, source));
   renderTrackList(view.querySelector('.pv-list'), radio, { source, likedMark: true });
   if (more.length >= 2) view.querySelector('.rd-more').append(...more.map((t) => radioCard(t)));
@@ -3550,11 +3659,15 @@ function renderRadioPage(seed) {
   });
 
   const top = view.querySelector('.rd-top');
+  const collage = view.querySelector('.rd-collage');
   let deep = '#121212';
   const handler = pageScroller({
     title, color: () => deep, at: () => top.offsetHeight - barHeight() * 1.4,
     play: () => playAllButton(radio, source, 'big-play'),
-    own: () => view.querySelector('.big-play'),
+    own: () => view.querySelector('.pa-play'),
+    chrome: { end: () => bottomInPage(view.querySelector('.rd-details')) - barHeight(), more: () => openListOptions(title, radio) },
+    // The faces go up at half the page's speed
+    extra: (y) => { collage.style.transform = y > 0 ? `translateY(${Math.min(y, top.offsetHeight) * 0.5}px)` : ''; },
   });
   withShades(seed, (sh) => {
     if (view._token !== token) return;
@@ -3591,7 +3704,6 @@ function renderMixPage(number) {
   view.style.setProperty('--deep', deep);
   view.innerHTML = `
     <div class="mx-top">
-      <button class="icon-btn" onclick="history.back()" aria-label="رجوع">${icon('back')}</button>
       <div class="mx-cover">${mixCoverHtml(mix, 300)}</div>
       <div class="pv-details mx-details">
         <div class="muted pv-line">${esc(mixReciters(mix))}</div>
@@ -3601,12 +3713,12 @@ function renderMixPage(number) {
       </div>
     </div>
     <div class="pv-actions-slot"></div>
-    <div class="track-list pv-list"></div>
+    <div class="track-list pv-list pa-white"></div>
     ${others.length ? '<section class="pv-section"><h2 class="pv-big-title">ميكسات أخرى من أجلك</h2><div class="pv-grid mx-others"></div></section>' : ''}`;
 
-  view.querySelector('.pv-actions-slot').replaceWith(actionsRow([
-    previewsThumb(tracks[0]?.coverImage, { title, ids: tracks.map((t) => t.id) }, mixColor(mix.number)),
-    keepButton(title, tracks, lib.playlists.find((p) => p.name === title)), downloadButton(tracks),
+  // Right to left: the previews, (+), download, share ... the gold shuffle and play (⋮ is over the top)
+  view.querySelector('.pv-actions-slot').replaceWith(pageActions(previewsThumb(tracks[0]?.coverImage, { title, ids: tracks.map((t) => t.id) }), [
+    keepAddButton(title, tracks, lib.playlists.find((p) => p.name === title)), downloadButton(tracks),
     iconButton('share-nodes', 'مشاركة', () => share(`${title} | صوت الأحزان`, `${title} من صوت الأحزان: ${mixReciters(mix)}`, APP_URL)),
   ], tracks, source));
   renderTrackList(view.querySelector('.pv-list'), tracks, { source, likedMark: true });
@@ -3616,8 +3728,9 @@ function renderMixPage(number) {
   viewScroll['page-view'] = pageScroller({
     title, color: () => deep, at: () => top.offsetHeight - barHeight() * 1.6,
     play: () => playAllButton(tracks, source, 'big-play'),
-    own: () => view.querySelector('.big-play'),
+    own: () => view.querySelector('.pa-play'),
     shrink: () => view.querySelector('.mx-cover'),
+    chrome: { end: () => top.offsetHeight - barHeight(), more: () => openListOptions(title, tracks) },
   });
 }
 
@@ -3889,7 +4002,6 @@ function renderCollection(spec) {
 
   view.innerHTML = `
     <div class="cl-top">
-      <button class="icon-btn cl-back" onclick="history.back()" aria-label="رجوع">${icon('back')}</button>
       <div class="cl-cover">${cover}</div>
       <h1 class="cl-title">${esc(title)}</h1>
       <div class="cl-owner"><span class="cl-owner-dot">${icon('user')}</span>${spec.kind === 'downloads' ? 'على هذا الجهاز' : 'أنت'}</div>
@@ -3897,18 +4009,18 @@ function renderCollection(spec) {
     </div>
     <div class="pv-actions-slot"></div>
     <div class="horizontal-scroller cl-chips"></div>
-    <div class="track-list pv-list cl-list"></div>
+    <div class="track-list pv-list cl-list pa-white"></div>
     ${pl && base.length ? `<section class="pv-section cl-suggest">
       <div class="cl-suggest-head"><div><h2 class="pv-big-title" style="margin: 0;">المقاطع المقترحة</h2><div class="muted" style="font-size: 14px;">بناءً على المقاطع في هذه القائمة</div></div>
       <button class="link-btn cl-refresh">تحديث</button></div>
       <div class="track-list cl-suggestions"></div></section>` : ''}`;
 
-  // Actions: download, share, the playlist's options ... shuffle, play
-  const start = [];
-  if (list.length) start.push(previewsThumb(list[0].coverImage, { title, ids: list.map((t) => t.id) }), downloadButton(list));
-  start.push(iconButton('share-nodes', 'مشاركة', () => share(`${title} | صوت الأحزان`, playlistText(title, list), APP_URL)));
-  if (pl) start.push(iconButton('more', 'خيارات القائمة', () => openPlaylistOptions(pl)));
-  view.querySelector('.pv-actions-slot').replaceWith(actionsRow(start, list, source));
+  // Right to left: the previews, download, share ... the gold shuffle and play (the playlist's options in ⋮ over the top)
+  const tools = list.length ? [downloadButton(list)] : [];
+  tools.push(iconButton('share-nodes', 'مشاركة', () => share(`${title} | صوت الأحزان`, playlistText(title, list), APP_URL)));
+  const actions = pageActions(list.length ? previewsThumb(list[0].coverImage, { title, ids: list.map((t) => t.id) }) : null, tools, list, source);
+  if (!list.length) actions.querySelectorAll('.shuffle-toggle, .big-play').forEach((b) => b.remove());
+  view.querySelector('.pv-actions-slot').replaceWith(actions);
 
   // Spotify's chips: add, edit, name and details, sort
   const chip = (iconName, text, onClick, active = false) => {
@@ -3986,8 +4098,9 @@ function renderCollection(spec) {
   const handler = pageScroller({
     title, color: () => color, at: () => top.offsetHeight - barHeight() * 1.6,
     play: list.length ? () => playAllButton(list, source, 'big-play') : null,
-    own: () => view.querySelector('.big-play'),
+    own: () => view.querySelector('.pa-play'),
     shrink: () => view.querySelector('.cl-cover'),
+    chrome: { end: () => top.offsetHeight - barHeight(), more: () => (pl ? openPlaylistOptions(pl) : openListOptions(title, list)) },
   });
   const paint = (c) => { color = c; view.style.setProperty('--deep', c); handler.recolor(); };
   if (pl && list[0]) withShades(list[0], (sh) => { if (view._token === token) paint(sh.vivid); });
@@ -4136,6 +4249,7 @@ function renderTrackDetail(track) {
   const handler = pageScroller({
     title: track.title, color: () => deep, at: () => bottomInPage($('td-title')) - barHeight(),
     play: () => mirrorPlay($('td-play-btn')), own: () => $('td-play-btn'), shrink: () => $('td-cover'),
+    chrome: { end: () => bottomInPage($('td-meta')) - barHeight(), more: () => openTrackOptions(track) },
   });
   viewScroll['track-detail-view'] = handler;
   withShades(track, (sh) => {
@@ -4155,17 +4269,19 @@ function renderTrackDetail(track) {
 
   const like = $('td-like-btn');
   like.dataset.trackId = track.id;
-  like.onclick = () => toggleLike(track);
+  like.onclick = () => { navigator.vibrate?.(8); toggleLike(track); };
   const dl = $('td-download-btn');
   const paintDl = () => { dl.classList.toggle('on', lib.downloads.has(track.id)); setIcon(dl.querySelector('.ic'), lib.downloads.has(track.id) ? 'check' : 'download'); };
   paintDl();
   dl.onclick = async () => { setIcon(dl.querySelector('.ic'), 'spinner'); await toggleDownload(track); paintDl(); };
   $('td-share-btn').onclick = () => openShareSheet(track);
-  $('td-options-btn').onclick = () => openTrackOptions(track);
   refreshLikeButtons();
 
   const similar = visible(similarTo(track, 12)).slice(0, 6);
   renderTrackList($('td-similar-list'), similar);
+  // The previews: this track, then the similar ones
+  $('td-thumb-img').src = thumb(track.coverImage, 64);
+  $('td-thumb').onclick = (e) => { e.stopPropagation(); openPreviews({ title: track.title, ids: [track.id, ...similar.map((t) => t.id)] }); };
 
   const trending = visible(tracksOf(track.reciterName)).filter((t) => t.id !== track.id).sort((a, b) => b.listens - a.listens).slice(0, 10);
   $('td-trending-title').textContent = `الأعمال الرائجة لـ ${track.reciterName}`;
@@ -6888,7 +7004,8 @@ function paintFollowButton(b) {
   b.setAttribute('aria-label', on ? `تتابع ${b.dataset.follow}` : `متابعة ${b.dataset.follow}`);
   if (was === b.dataset.state) return;
   b.classList.toggle('on', on);
-  b.innerHTML = on ? icon('following') : '<span>متابعة</span>';
+  b.innerHTML = b.classList.contains('capsule') ? `<span>${on ? 'تتم المتابعة' : 'متابعة'}</span>`
+    : on ? icon('following') : '<span>متابعة</span>';
   const fresh = was === undefined && followedNow?.name === b.dataset.follow && Date.now() - followedNow.at < 500;
   if (on && (was === 'off' || fresh)) {
     b.classList.remove('pop');
@@ -6919,14 +7036,26 @@ function updateQueueUI() {
 function refreshLikeButtons() {
   paintFollowButtons();
   document.querySelectorAll('[data-like-add]').forEach(paintLikeAdd);
-  document.querySelectorAll('#mp-like-btn, #fp-like-btn, #td-like-btn').forEach((btn) => {
+  document.querySelectorAll('#fp-like-btn').forEach((btn) => {
     const liked = !!btn.dataset.trackId && lib.likes.has(btn.dataset.trackId);
     btn.classList.toggle('liked', liked);
     btn.setAttribute('aria-pressed', String(liked));
     setIcon(btn.querySelector('.ic'), 'heart', { fill: liked });
   });
+  // The mini player's and the track page's (+): a gold ✓ once liked, with its animation when it changes
+  document.querySelectorAll('#mp-like-btn, #td-like-btn').forEach((btn) => {
+    const liked = !!btn.dataset.trackId && lib.likes.has(btn.dataset.trackId);
+    const changed = btn.dataset.for === btn.dataset.trackId && btn.classList.contains('on') !== liked;
+    btn.dataset.for = btn.dataset.trackId || '';
+    btn.classList.toggle('liked', liked);
+    paintAddLib(btn, liked, ['إضافة إلى المفضلة', 'في المفضلة']);
+    if (changed) playAddLib(btn, liked);
+    else btn.classList.remove('pop', 'unpop');
+  });
 }
-$('mp-like-btn').onclick = (e) => { e.stopPropagation(); if (currentTrack) toggleLike(currentTrack); };
+$('mp-like-btn').innerHTML = ADD_LIB_ART;
+$('td-like-btn').innerHTML = ADD_LIB_ART;
+$('mp-like-btn').onclick = (e) => { e.stopPropagation(); navigator.vibrate?.(8); if (currentTrack) toggleLike(currentTrack); };
 $('fp-like-btn').onclick = () => { if (currentTrack) toggleLike(currentTrack); };
 
 // Lock screen / notification controls
