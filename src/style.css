@@ -1982,7 +1982,10 @@ body.has-player .up-bar { bottom: calc(var(--mini-bottom) + 78px); }
 /* The app's icon and its name in gold, whole on one line, smaller on a narrow phone (with the
    Android app's button there are three round buttons beside) */
 .home-brand { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
-.home-logo { width: 40px; height: 40px; border-radius: 11px; flex-shrink: 0; }
+.home-logo {
+  width: 40px; height: 40px; border-radius: 11px; flex-shrink: 0; box-sizing: border-box;
+  border: 1.5px solid transparent; background: var(--gold) border-box; /* a gold frame, as the round buttons' */
+}
 .home-brand-text { min-width: 0; }
 .home-name { color: var(--accent); font-size: clamp(14px, 4.4vw, 18px); font-weight: 800; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .home-header-end { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
