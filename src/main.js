@@ -1698,7 +1698,6 @@ function showLoading() {
 
 function renderHome() {
   const container = $('sections-container');
-  paintHomeSub();
   if (!allTracks.length) return;
   container.innerHTML = '';
   tabDrawnAt.home = tabStamp();
@@ -2214,24 +2213,6 @@ function hijriDate(ms) {
   const parts = hijriFormat.formatToParts(new Date(ms));
   const n = (type) => Number(parts.find((p) => p.type === type)?.value);
   return { month: n('month'), day: n('day') };
-}
-
-// Today's hijri date in full ("7 رجب 1448 هـ"); null where the browser has no such calendar
-let hijriYearFormat;
-function hijriFull(ms = Date.now()) {
-  const d = hijriDate(ms);
-  if (!d) return null;
-  hijriYearFormat ??= new Intl.DateTimeFormat('en-u-ca-islamic-umalqura-nu-latn', { year: 'numeric' });
-  const year = hijriYearFormat.formatToParts(new Date(ms)).find((p) => p.type === 'year')?.value;
-  return `${hijriText(d)} ${year} هـ`;
-}
-
-// Under the app's name on the home screen: what it is, and today's hijri date; each
-// part kept whole, so a narrow screen puts the date on a second line
-function paintHomeSub() {
-  const keep = (text) => text.replace(/ /g, '\u00A0');
-  const today = hijriFull();
-  $('home-sub').textContent = [keep('منصة العزاء الحسيني'), today && keep(today)].filter(Boolean).join(' • ');
 }
 
 const DAY_MS = 86400000;
@@ -7967,7 +7948,6 @@ autoCheckUpdate();
 countOpening();
 // The Android app's button: on Android phones only (an iPhone or a computer can't install it)
 if (webPlatform() === 'web-android') $('android-dl').hidden = false;
-paintHomeSub();
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
