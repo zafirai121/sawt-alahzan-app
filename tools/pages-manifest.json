@@ -12,7 +12,9 @@
   "app-icon-s-512.png",
   "apple-touch-icon.png",
   "cards/",
-  "stats/"
+  "stats/",
+  "privacy-policy/",
+  "privacy/"
  ],
  "protected": [
   "read/",
