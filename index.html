@@ -40,8 +40,8 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" crossorigin />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700;800;900&display=swap" crossorigin />
-    <script type="module" crossorigin src="/sawt-alahzan-app/assets/index-CNeYF_fj.js"></script>
-    <link rel="stylesheet" crossorigin href="/sawt-alahzan-app/assets/index-JoUArAd0.css">
+    <script type="module" crossorigin src="/sawt-alahzan-app/assets/index-D1khmgoH.js"></script>
+    <link rel="stylesheet" crossorigin href="/sawt-alahzan-app/assets/index-C9hKwNka.css">
   </head>
   <body>
     <svg width="0" height="0" style="position: absolute;" aria-hidden="true">
@@ -60,13 +60,23 @@
         <!-- Home -->
         <div id="home-view" class="view">
           <header class="home-header">
-            <!-- The Android app to download on the right, where "اقرأ" was (the owner's choice): shown on
-                 Android phones only (main.js), in the browser, not inside the installed web app, which
-                 would have no way back. The account on the left -->
-            <a id="android-dl" class="android-dl" href="https://zafirai121.github.io/sawt-alahzan-app/android/" target="_blank" rel="noopener" hidden>
-              <i class="ic" data-icon="download-plain"></i><span>حمّل التطبيق</span>
-            </a>
+            <!-- On the right the app's icon and its name in gold, what it is and today's hijri date
+                 under it (renderHome), as in the phone app -->
+            <div class="home-brand">
+              <img class="home-logo" src="app-icon-s-192.png" alt="" width="40" height="40" />
+              <div class="home-brand-text">
+                <div class="home-name">صوت الأحزان</div>
+                <div class="home-sub" id="home-sub">منصة العزاء الحسيني</div>
+              </div>
+            </div>
+            <!-- On the left: the account, and beside it a quick upload; the Android app to download
+                 next to them, on Android phones only (main.js), in the browser, not inside the installed
+                 web app, which would have no way back -->
             <div class="home-header-end">
+              <a id="android-dl" class="android-dl round-btn" href="https://zafirai121.github.io/sawt-alahzan-app/android/" target="_blank" rel="noopener" aria-label="حمّل التطبيق" hidden>
+                <i class="ic" data-icon="download-plain"></i>
+              </a>
+              <button class="round-btn" onclick="openUploadPage()" aria-label="رفع مقطع"><i class="ic" data-icon="plus"></i></button>
               <button class="avatar-btn" onclick="goProfile()" aria-label="حسابي"></button>
             </div>
           </header>
@@ -167,6 +177,8 @@
                 <button class="big-play" id="category-play-all" aria-label="تشغيل الكل"><i class="ic" data-icon="play" data-fill></i></button>
               </div>
             </div>
+            <!-- Its reciters in big square cards, a tap filtering the tracks under them (renderCategory) -->
+            <div id="category-reciters" class="cat-rc" hidden></div>
             <div class="track-list" id="category-tracks"></div>
           </div>
         </div>
@@ -422,12 +434,16 @@
         </div>
       </div>
 
-      <nav class="bottom-nav">
-        <a href="#" class="nav-item active" onclick="goHome(); return false;"><i class="ic" data-icon="home"></i><span>الرئيسية</span></a>
-        <a href="#" class="nav-item" onclick="goSearch(); return false;"><i class="ic" data-icon="search"></i><span>البحث</span></a>
-        <a href="#" class="nav-item" onclick="goLibrary(); return false;"><i class="ic" data-icon="library"></i><span>مكتبتك</span></a>
-        <a href="#" class="nav-item" onclick="goDownloads(); return false;"><i class="ic" data-icon="download"></i><span>التنزيلات</span></a>
-        <a href="#" class="nav-item" onclick="goProfile(); return false;"><i class="ic" data-icon="user"></i><span>حسابي</span></a>
+      <!-- The bottom bar (src/curved_nav.js): dark glass under a faint gold line, icons only, the open
+           tab's in a gold circle rising over the bar into a notch that curves round it -->
+      <nav class="bottom-nav curved-nav" id="main-nav" aria-label="التنقل">
+        <div class="cn-bar" aria-hidden="true"><svg height="100%" xmlns="http://www.w3.org/2000/svg"><path class="cn-fill" /><path class="cn-edge" /></svg></div>
+        <a href="#" class="nav-item active" onclick="goHome(); return false;" aria-label="الرئيسية"><i class="ic" data-icon="home"></i></a>
+        <a href="#" class="nav-item" onclick="goSearch(); return false;" aria-label="البحث"><i class="ic" data-icon="search"></i></a>
+        <a href="#" class="nav-item" onclick="goLibrary(); return false;" aria-label="مكتبتك"><i class="ic" data-icon="library"></i></a>
+        <a href="#" class="nav-item" onclick="goDownloads(); return false;" aria-label="التنزيلات"><i class="ic" data-icon="download"></i></a>
+        <a href="#" class="nav-item" onclick="goProfile(); return false;" aria-label="حسابي"><i class="ic" data-icon="user"></i></a>
+        <span class="cn-circle" aria-hidden="true"><i class="ic" data-icon="home"></i></span>
       </nav>
 
       <!-- The "اقرأ" part (src/read.js): its pages, and its own bottom bar in place of the app's -->
