@@ -132,6 +132,7 @@ function createMock(opts = {}) {
     }
     if (url.origin === SITE) {
       log.push({ method, path: url.pathname, kind: 'site', query: url.search });
+      if (hooks.site) { const r = await hooks.site(url, req); if (r) return json(r.status, r.body, r.headers); }
       // A file into the site's storage: its address back
       if (url.pathname === '/api/upload' && method === 'POST') {
         uploadsN++;

@@ -1168,6 +1168,12 @@ button.stat-box:active { opacity: 0.7; }
   font-size: 17px; line-height: 1.8; font-weight: 700; white-space: pre-wrap; overflow: hidden; max-height: 92px;
   -webkit-mask-image: linear-gradient(to bottom, black 40%, transparent 100%); mask-image: linear-gradient(to bottom, black 40%, transparent 100%);
 }
+/* Synced: the line being sung (gold gradient) and the two after it */
+.fp-lyrics-preview.synced { white-space: normal; }
+.fp-lyrics-preview.synced > div { color: rgba(255,255,255,0.6); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fp-lyrics-preview.synced > div.on { background: var(--gold); -webkit-background-clip: text; background-clip: text; color: transparent; }
+/* An invitation or a note, not words */
+.fp-lyrics-preview.note { font-size: 15px; font-weight: 600; color: rgba(255,255,255,0.75); -webkit-mask-image: none; mask-image: none; }
 
 .switch { width: 44px; height: 24px; background: rgba(255,255,255,0.2); border-radius: 12px; position: relative; cursor: pointer; transition: background 0.3s; flex-shrink: 0; }
 .switch-knob { width: 20px; height: 20px; background: white; border-radius: 50%; position: absolute; right: 22px; top: 2px; transition: right 0.3s; }
@@ -1263,6 +1269,40 @@ input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border: none; b
   display: flex; justify-content: space-between; align-items: center; gap: 10px; border-bottom: 1px solid rgba(255,255,255,0.05);
 }
 .lyrics-content { padding: 30px 24px; font-size: 24px; font-weight: 800; line-height: 1.9; white-space: pre-wrap; }
+.lyrics-view { overflow-x: hidden; }
+/* Synced: each line a button (pressed, the track plays from it); the one sung in
+   the gold gradient, a little larger, the ones sung before it brighter than those to come */
+.lyrics-content.synced { white-space: normal; padding-top: 34vh; padding-bottom: 40vh; }
+.ly-line {
+  display: block; width: fit-content; max-width: 100%; margin: 0 0 4px; padding: 6px 0; border: 0; background: none;
+  font: inherit; line-height: 1.6; text-align: start; color: rgba(255,255,255,0.42); cursor: pointer;
+  transform-origin: right center; transition: transform 0.3s ease, color 0.3s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.ly-line.past { color: rgba(255,255,255,0.78); }
+.ly-line.on { transform: scale(1.05); }
+.ly-line.on .ly-words {
+  background: var(--gold); -webkit-background-clip: text; background-clip: text; color: transparent;
+  filter: drop-shadow(0 1px 8px rgba(0,0,0,0.35));
+}
+.ly-line:focus-visible { outline: 2px solid rgba(255,255,255,0.6); outline-offset: 4px; border-radius: 6px; }
+.ly-machine { margin-top: 28px; font-size: 13px; font-weight: 500; line-height: 1.7; color: rgba(255,255,255,0.5); }
+/* Not (yet) synced: what can be had, then the plain words when the track has them */
+.ly-state { text-align: center; padding: 12px 0 26px; white-space: normal; }
+.ly-said { font-size: 19px; font-weight: 800; line-height: 1.7; margin: 0; }
+.ly-more { font-size: 14px; font-weight: 500; line-height: 1.8; color: rgba(255,255,255,0.65); margin: 10px 0 0; }
+.ly-act {
+  margin-top: 18px; padding: 11px 26px; border: 0; border-radius: 999px; background: var(--gold); color: #121212;
+  font: inherit; font-size: 15px; font-weight: 800; cursor: pointer;
+}
+.ly-act:active { transform: scale(0.97); }
+.ly-wave { display: flex; justify-content: center; align-items: flex-end; gap: 5px; height: 26px; margin-bottom: 16px; }
+.ly-wave span { width: 5px; border-radius: 3px; background: var(--gold); animation: ly-wave 1s ease-in-out infinite; }
+.ly-wave span:nth-child(2) { animation-delay: 0.15s; }
+.ly-wave span:nth-child(3) { animation-delay: 0.3s; }
+.ly-wave span:nth-child(4) { animation-delay: 0.45s; }
+@keyframes ly-wave { 0%, 100% { height: 6px; } 50% { height: 26px; } }
+@media (prefers-reduced-motion: reduce) { .ly-wave span { animation: none; height: 14px; } .ly-line { transition: none; } }
 
 /* ─── Modals & sheets ─── */
 .modal {

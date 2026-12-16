@@ -758,6 +758,128 @@ async function startServer() {
     expect(realErrors(page).length === 0, 'no page errors', realErrors(page));
   });
 
+  await test('T22', 'Synced lyrics: the line sung lit in gold, a line pressed plays from it; a visitor is asked to sign in; a member has them written', async ({ browser, expect }) => {
+    const SYNCED = 'قصيدة الكلمات المتزامنة';
+    const NONE = 'قصيدة بلا كلمات بعد';
+    const LINES = Array.from({ length: 12 }, (_, i) => ({ time: i * 2, text: `السطر رقم ${i + 1} من القصيدة` }));
+    const lyricsCalls = [];
+    let written = false; // the member's request has been answered
+    const site = (url, req) => {
+      if (url.pathname !== '/api/lyrics') return undefined;
+      const id = Number(url.searchParams.get('id') || JSON.parse(req.postData() || '{}').id);
+      lyricsCalls.push({ method: req.method(), id, auth: req.headers().authorization || '' });
+      if (id === 2400) return { status: 200, body: { status: 'done', lines: LINES } };
+      if (req.method() === 'POST') return new Promise((r) => setTimeout(() => { written = true; r({ status: 200, body: { status: 'done', lines: LINES.slice(0, 6) } }); }, 1500));
+      if (lyricsCalls.some((c) => c.method === 'POST' && c.id === id)) return written ? { status: 200, body: { status: 'done', lines: LINES.slice(0, 6) } } : { status: 202, body: { status: 'processing' } };
+      return { status: 200, body: { status: 'none', text: '' } };
+    };
+    // The track's file, read from any point (as the real storage serves it), so a line pressed can be played from
+    const file = wavFile(60);
+    const media = (url, req) => {
+      const headers = { 'content-type': 'audio/wav', 'accept-ranges': 'bytes', 'access-control-allow-origin': req.headers().origin || '*' };
+      const range = /bytes=(\d+)-(\d*)/.exec(req.headers().range || '');
+      if (!range) return { status: 200, headers, body: file };
+      const start = Number(range[1]);
+      const end = range[2] ? Math.min(Number(range[2]), file.length - 1) : file.length - 1;
+      return { status: 206, headers: { ...headers, 'content-range': `bytes ${start}-${end}/${file.length}` }, body: file.subarray(start, end + 1) };
+    };
+    const setUp = (mock) => {
+      Object.assign(mock.db.audio_library.find((t) => t.id === 2400), { title: SYNCED, reciter_name: 'رادود 1' });
+      Object.assign(mock.db.audio_library.find((t) => t.id === 2401), { title: NONE, reciter_name: 'رادود 1' });
+    };
+    const shots = process.env.E2E_SHOTS || require('node:os').tmpdir();
+    const card = (page) => page.evaluate(() => {
+      const box = document.getElementById('fp-lyrics-box');
+      const p = document.getElementById('fp-lyrics-preview');
+      return { shown: getComputedStyle(box).display !== 'none', synced: p.classList.contains('synced'), lines: [...p.children].map((d) => ({ text: d.textContent, on: d.classList.contains('on') })), text: p.textContent };
+    });
+    const view = (page) => page.evaluate(() => {
+      const v = document.getElementById('lyrics-view');
+      const on = v.querySelector('.ly-line.on');
+      const r = on?.getBoundingClientRect();
+      return {
+        open: v.classList.contains('open'), lines: v.querySelectorAll('.ly-line').length,
+        on: on ? Number(on.dataset.i) : -1, onMiddle: r ? Math.abs(r.top + r.height / 2 - v.clientHeight / 2) : null,
+        gold: on ? getComputedStyle(on.querySelector('.ly-words')).backgroundImage : '',
+        said: v.querySelector('.ly-said')?.textContent || '', act: v.querySelector('.ly-act')?.dataset.act || '',
+        writing: !!v.querySelector('.ly-wave'), wide: v.scrollWidth, room: v.clientWidth,
+      };
+    });
+
+    // A visitor
+    {
+      const { page, mock } = await L.newPage(browser, { wavSeconds: 60, hooks: { site, media } });
+      setUp(mock);
+      await page.setViewportSize({ width: 320, height: 640 });
+      await L.boot(page, mock);
+      await playTitle(page, SYNCED);
+      await openPlayer(page);
+      const c = await L.until(async () => { const x = await card(page); return x.synced && x.lines.length ? x : null; });
+      expect(c?.shown && c.lines.length === 3, 'the card: three lines of the synced words', c);
+      await page.evaluate(() => document.getElementById('fp-lyrics-box').scrollIntoView({ block: 'center' }));
+      await L.sleep(300);
+      await page.screenshot({ path: `${shots}/lyrics-320-card.png` });
+      await page.click('#fp-lyrics-box');
+      await L.until(async () => (await view(page)).open);
+      await L.sleep(500);
+      let v = await view(page);
+      expect(v.lines === 12, 'the view: every line', v.lines);
+      expect(v.on >= 0 && /linear-gradient/.test(v.gold), 'the line sung lit in the gold gradient', { on: v.on, gold: v.gold.slice(0, 60) });
+      expect(v.wide <= v.room, 'no sideways scroll at 320 px', { wide: v.wide, room: v.room });
+      await page.locator('.ly-line[data-i="8"]').click();
+      await L.until(async () => (await view(page)).on === 8, 3000);
+      await L.sleep(900);
+      v = await view(page);
+      const at = await page.evaluate(() => document.getElementById('fp-current-time').textContent);
+      expect(v.on === 8 || v.on === 9, 'a line pressed: the track from there, that line lit', { on: v.on, at });
+      expect(v.onMiddle !== null && v.onMiddle < 120, 'brought to the middle', v.onMiddle);
+      await page.screenshot({ path: `${shots}/lyrics-320-view.png` });
+      await page.goBack();
+      await L.sleep(400);
+
+      await page.goBack(); // the full player closed
+      await L.sleep(400);
+      await playTitle(page, NONE);
+      await openPlayer(page);
+      const c2 = await L.until(async () => { const x = await card(page); return /سجّل الدخول/.test(x.text) ? x : null; });
+      expect(c2?.shown, 'no lyrics yet: the card asks a visitor to sign in', c2?.text);
+      await page.click('#fp-lyrics-box');
+      await L.until(async () => (await view(page)).open);
+      await L.sleep(400);
+      v = await view(page);
+      expect(v.act === 'signin' && /سجّل الدخول/.test(v.said), 'the view: a sign-in button', v);
+      await page.screenshot({ path: `${shots}/lyrics-320-visitor.png` });
+      expect(!lyricsCalls.some((x) => x.method === 'POST'), 'nothing asked for by a visitor', lyricsCalls.filter((x) => x.method === 'POST'));
+      await page.click('.ly-act');
+      const auth = await L.until(() => page.evaluate(() => document.getElementById('auth-sheet').classList.contains('open')), 3000);
+      expect(auth, 'its button opens the sign-in card');
+      expect(realErrors(page).length === 0, 'no page errors', realErrors(page));
+    }
+
+    // A member: opening the card has them written
+    {
+      lyricsCalls.length = 0;
+      const { page, mock } = await L.newPage(browser, { wavSeconds: 60, hooks: { site } });
+      setUp(mock);
+      await L.googleReturn(page, mock, 'A');
+      await playTitle(page, NONE);
+      await openPlayer(page);
+      const c = await L.until(async () => { const x = await card(page); return /اضغط/.test(x.text) ? x : null; });
+      expect(c?.shown, 'no lyrics yet: the card offers to write them', c?.text);
+      expect(!lyricsCalls.some((x) => x.method === 'POST'), 'nothing asked for while it only plays');
+      await page.click('#fp-lyrics-box');
+      const w = await L.until(async () => { const x = await view(page); return x.writing ? x : null; }, 3000);
+      expect(w?.writing && /نكتب/.test(w.said), 'being written: said so', w?.said);
+      await page.screenshot({ path: `${shots}/lyrics-390-writing.png` });
+      const post = lyricsCalls.find((x) => x.method === 'POST');
+      expect(post && post.id === 2401 && /^Bearer .+/.test(post.auth), 'asked for once, as the member', post);
+      const done = await L.until(async () => { const x = await view(page); return x.lines ? x : null; }, 6000);
+      expect(done?.lines === 6, 'then the lines, as they came', done?.lines);
+      expect(lyricsCalls.filter((x) => x.method === 'POST').length === 1, 'one request', lyricsCalls.filter((x) => x.method === 'POST').length);
+      expect(realErrors(page).length === 0, 'no page errors', realErrors(page));
+    }
+  });
+
   if (server) server.kill();
   const failed = results.filter((r) => r.status !== 'passed');
   console.log(`
