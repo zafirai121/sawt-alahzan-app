@@ -1,7 +1,7 @@
 // Synced lyrics: which line is sung when, and what the site's answers mean (src/synced_lyrics.js)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { activeLine, readAnswer, readLyrics, requestLyrics, cardFor, BLOCKED_SAID } from '../src/synced_lyrics.js';
+import { activeLine, readAnswer, readLyrics, requestLyrics, cardFor, writtenText, BLOCKED_SAID } from '../src/synced_lyrics.js';
 
 const LINES = [
   { time: 2, text: 'يا حسين' },
@@ -23,7 +23,11 @@ test('the line being sung: none before the first, the last started after', () =>
 
 test("the site's answers", () => {
   assert.deepEqual(readAnswer(200, { status: 'done', lines: LINES }), { status: 'done', lines: LINES });
-  assert.deepEqual(readAnswer(202, { status: 'processing' }), { status: 'processing' });
+  assert.deepEqual(readAnswer(202, { status: 'processing', text: 'يا حسين' }), { status: 'processing', text: 'يا حسين' });
+  assert.deepEqual(readAnswer(202, { status: 'processing' }, 'نص'), { status: 'processing', text: 'نص' });
+  // No words written: nothing to time, nothing to show
+  assert.deepEqual(readAnswer(422, { error: 'no text', status: 'none', text: '' }, 'قديم'), { status: 'none', text: '' });
+  assert.equal(readAnswer(422, { error: 'unsupported file' }).reason, 'unavailable');
   assert.deepEqual(readAnswer(200, { status: 'none', text: ' كلمات ' }), { status: 'none', text: 'كلمات' });
   assert.deepEqual(readAnswer(200, { status: 'failed', text: '' }), { status: 'failed', text: '' });
   // Lines that aren't lines are dropped; none left is no lines at all
@@ -71,20 +75,24 @@ test('asking: POST with the session, and the plain words kept when blocked', asy
   assert.equal(calls[0].init.method, 'POST');
   assert.equal(calls[0].init.headers.authorization, 'Bearer tok');
   assert.deepEqual(JSON.parse(calls[0].init.body), { id: 42 });
-  // The connection dropped while they were written: the page asks again
-  assert.deepEqual(await requestLyrics('https://site', 42, 'tok', '', async () => { throw new TypeError('network'); }), { status: 'processing' });
+  // The connection dropped while they were timed: the page asks again
+  assert.deepEqual(await requestLyrics('https://site', 42, 'tok', 'نص', async () => { throw new TypeError('network'); }), { status: 'processing', text: 'نص' });
 });
 
-test("the player's card", () => {
-  assert.equal(cardFor({ status: 'done', lines: LINES }, 'نص', true).kind, 'lines');
-  assert.deepEqual(cardFor({ status: 'none', text: '' }, 'نص', true), { kind: 'text', text: 'نص' });
-  assert.equal(cardFor({ status: 'processing' }, '', true).kind, 'note');
-  assert.match(cardFor({ status: 'none', text: '' }, '', true).text, /اضغط/);
-  assert.match(cardFor({ status: 'none', text: '' }, '', false).text, /سجّل الدخول/);
-  // Nothing to show and nothing to ask for: no card
-  assert.equal(cardFor({ status: 'failed', text: '' }, '', true).kind, 'hidden');
-  assert.equal(cardFor({ status: 'blocked', reason: 'unavailable', text: '' }, '', true).kind, 'hidden');
-  assert.equal(cardFor({ status: 'blocked', reason: 'offline', text: '' }, '', true).kind, 'hidden');
-  assert.equal(cardFor(null, '', true).kind, 'hidden', 'not yet read');
-  assert.deepEqual(cardFor(null, 'نص', true), { kind: 'text', text: 'نص' });
+test("the player's card: the timed lines, else the written words, else none", () => {
+  assert.equal(cardFor({ status: 'done', lines: LINES }, 'نص').kind, 'lines');
+  assert.deepEqual(cardFor({ status: 'none', text: '' }, 'نص'), { kind: 'text', text: 'نص' });
+  assert.deepEqual(cardFor({ status: 'none', text: 'من الموقع' }, ''), { kind: 'text', text: 'من الموقع' });
+  assert.deepEqual(cardFor({ status: 'processing', text: 'يا حسين' }, ''), { kind: 'text', text: 'يا حسين' });
+  assert.deepEqual(cardFor({ status: 'failed', text: 'نص' }, 'نص'), { kind: 'text', text: 'نص' });
+  // Nobody wrote its words: no card, whatever the state (nothing is written from the audio)
+  for (const state of [{ status: 'none', text: '' }, { status: 'processing', text: '' }, { status: 'failed', text: '' },
+    { status: 'blocked', reason: 'sign-in', text: '' }, { status: 'blocked', reason: 'unavailable', text: '' },
+    { status: 'blocked', reason: 'offline', text: '' }, null]) {
+    assert.equal(cardFor(state, '').kind, 'hidden', JSON.stringify(state));
+  }
+  assert.deepEqual(cardFor(null, 'نص'), { kind: 'text', text: 'نص' });
+  assert.equal(writtenText({ status: 'none', text: ' من الموقع ' }, ''), 'من الموقع');
+  assert.equal(writtenText({ status: 'none', text: 'من الموقع' }, 'من المقطع'), 'من المقطع');
+  assert.equal(writtenText(null, undefined), '');
 });

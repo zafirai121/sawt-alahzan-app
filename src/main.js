@@ -12,7 +12,7 @@ import { clearAction, rememberAction, takeAction } from './pending_auth.js';
 import { countOf, listensCount, RECITERS, tracksCount } from './counts.js';
 import { MAX_ATTEMPTS, STALL_MS, reconnectDelay, shouldRetry } from './audio_recovery.js';
 import { curvedNav } from './curved_nav.js';
-import { BLOCKED_SAID, FAILED_SAID, HOLD_MS, MACHINE_NOTE, MOST_POLLS, NONE_SAID, POLL_MS, WRITING_MORE, WRITING_SAID, activeLine, cardFor, readLyrics, requestLyrics } from './synced_lyrics.js';
+import { BLOCKED_SAID, HOLD_MS, MACHINE_NOTE, MOST_POLLS, NONE_SAID, POLL_MS, TIMING_MORE, TIMING_SAID, activeLine, cardFor, readLyrics, requestLyrics, writtenText } from './synced_lyrics.js';
 
 // Sizes that follow a card's width (cqw: the occasion, radio and mix cards):
 // older iPhones (iOS 15 and before) don't know them; there, a small helper
@@ -282,8 +282,8 @@ const LYRICS_FRESH_MS = 5 * 60 * 1000;
 const syncedLyrics = new Map();   // track id → { state, at }: what the site said, and when
 const lyricsReads = new Map();    // track id → the read under way
 const lyricsAsks = new Map();     // track id → the request under way
-const lyricsFollowed = new Set(); // track ids read again every few seconds while being written
-const LYRICS_ACTS = { ask: 'اكتب الكلمات من صوت الرادود', signin: 'تسجيل الدخول', retry: 'حاول مجدداً' };
+const lyricsFollowed = new Set(); // track ids read again every few seconds while being timed
+const LYRICS_ACTS = { ask: 'زامِن الكلمات مع الصوت', signin: 'تسجيل الدخول', retry: 'حاول مجدداً' };
 let previewLine = -2; // the line lit in the player's card
 let viewDrawn = '';   // what the lyrics view shows (track and state), so it is drawn once
 let viewLine = -2;    // the line lit there
@@ -5500,6 +5500,7 @@ function renderEditTrack(id) {
         buildReciters(reciterRows);
         dataVersion++;
       }
+      if (s.lyricsChanged) forgetSynced(t);
       if (d.coverUrl) URL.revokeObjectURL(d.coverUrl);
       editDraft = null;
       toast('تم حفظ التعديلات');
@@ -7122,11 +7123,12 @@ function openFullPlayer() {
 $('mini-player').addEventListener('click', (e) => { if (!e.target.closest('button')) openFullPlayer(); });
 
 // ─── Lyrics ───
-// The words of the track playing: the reciter's lines, each lit in gold as it
-// is sung, when the site has them (synced_lyrics.js); else its plain words.
-// A signed-in listener who opens them where there are none has them written
-// (a minute or so), kept for everyone after. Nothing is asked for by itself
-// as tracks play: only when the listener opens them (each account has 5 a day).
+// The words written for the track playing, each line lit in gold as it is
+// sung once the site has timed them (synced_lyrics.js); else as written. A
+// signed-in listener who opens written words not yet timed has them timed (a
+// minute or so), kept for everyone after. Nothing is asked for by itself as
+// tracks play: only when the listener opens them (each account has 5 a day).
+// A track nobody wrote words for shows no lyrics card at all.
 
 const isNow = (t) => currentTrack?.id === t.id;
 function setSynced(t, state) {
@@ -7151,7 +7153,7 @@ function loadSynced(t, fresh = false) {
   return lyricsReads.get(t.id);
 }
 
-// Read again every few seconds while they are being written (here or for another listener)
+// Read again every few seconds while they are being timed (here or for another listener)
 function followLyrics(t) {
   if (lyricsFollowed.has(t.id)) return;
   lyricsFollowed.add(t.id);
@@ -7167,17 +7169,20 @@ function followLyrics(t) {
   next();
 }
 
-// Has them written now: a signed-in listener (not a guest)
+// Has the written words timed now: a signed-in listener (not a guest); never
+// for a track with no words written
 async function askLyrics(t) {
   if (lyricsAsks.has(t.id)) return;
+  const text = writtenText(syncedLyrics.get(t.id)?.state, t.lyrics);
+  if (!text) return;
   const { data: { session } } = await supabase.auth.getSession();
   if (!session?.access_token || !signedInUser()) {
-    setSynced(t, { status: 'blocked', reason: currentUser ? 'guest' : 'sign-in', text: t.lyrics || '' });
+    setSynced(t, { status: 'blocked', reason: currentUser ? 'guest' : 'sign-in', text });
     return;
   }
-  const asking = requestLyrics(SITE_URL, t.id, session.access_token, t.lyrics || '');
+  const asking = requestLyrics(SITE_URL, t.id, session.access_token, text);
   lyricsAsks.set(t.id, asking);
-  setSynced(t, { status: 'processing' });
+  setSynced(t, { status: 'processing', text });
   followLyrics(t);
   const state = await asking;
   lyricsAsks.delete(t.id);
@@ -7186,11 +7191,11 @@ async function askLyrics(t) {
 }
 
 // The player's card: the line being sung (gold) and the two after it; else the
-// plain words, or what can be had; hidden when there is nothing
+// written words; hidden when none were written
 function paintPlayerLyrics(t, loading) {
   const synced = syncedLyrics.get(t.id)?.state || null;
   const card = loading && synced?.status !== 'done' ? { kind: 'note', text: 'جارٍ تحميل الكلمات...' }
-    : cardFor(synced, t.lyrics, !!signedInUser());
+    : cardFor(synced, t.lyrics);
   const preview = $('fp-lyrics-preview');
   $('fp-lyrics-box').style.display = card.kind === 'hidden' ? 'none' : '';
   preview.classList.toggle('synced', card.kind === 'lines');
@@ -7223,7 +7228,7 @@ function paintLyricsView() {
   if (!t) return;
   const box = $('lyrics-content');
   const s = syncedLyrics.get(t.id)?.state || null;
-  const text = t.lyrics || (s && 'text' in s ? s.text : '') || '';
+  const text = writtenText(s, t.lyrics);
   if (s?.status === 'done') {
     const key = `${t.id}:lines`;
     if (viewDrawn === key) return;
@@ -7238,15 +7243,17 @@ function paintLyricsView() {
   let more = '';
   let act = '';
   const reason = s?.status === 'blocked' ? s.reason : '';
-  if (s?.status === 'processing') { note = WRITING_SAID; more = WRITING_MORE; }
-  else if (s?.status === 'none' || reason === 'sign-in' || reason === 'guest') {
-    if (signedInUser()) { note = text ? '' : NONE_SAID; act = 'ask'; }
+  if (s?.status === 'processing' && text) { note = TIMING_SAID; more = TIMING_MORE; }
+  else if (text && (s?.status === 'none' || reason === 'sign-in' || reason === 'guest')) {
+    // Written, not yet timed: timed on request, for a listener who may ask
+    if (signedInUser()) act = 'ask';
     else { note = BLOCKED_SAID[currentUser ? 'guest' : 'sign-in']; act = 'signin'; }
-  } else if (['limit-account', 'limit-site', 'too-long', 'busy'].includes(reason)) {
+  } else if (text && ['limit-account', 'limit-site', 'too-long', 'busy'].includes(reason)) {
     note = BLOCKED_SAID[reason];
     if (reason === 'busy') act = 'retry';
   } else if (!text) {
-    note = !s ? 'جارٍ تحميل الكلمات...' : s.status === 'failed' ? FAILED_SAID : reason === 'offline' ? BLOCKED_SAID.offline : NO_LYRICS;
+    // Failed or not, the written words are shown as they are; without them there is nothing
+    note = !s ? 'جارٍ تحميل الكلمات...' : reason === 'offline' ? BLOCKED_SAID.offline : s.status === 'none' ? NONE_SAID : NO_LYRICS;
     if (reason === 'offline') act = 'retry';
   }
   const key = `${t.id}:${note}:${act}:${text}`;
@@ -7318,9 +7325,10 @@ window.openLyricsView = () => {
   heldUntil = 0;
   viewLine = -2;
   if (t) paintLyricsView();
-  if (!$('lyrics-content').classList.contains('synced')) view.scrollTop = 0;
   openOverlay(() => {
     view.style.display = 'block';
+    // From the top, unless the lines follow the voice (a hidden view keeps no scroll of its own)
+    if (!$('lyrics-content').classList.contains('synced')) view.scrollTop = 0;
     void view.offsetWidth;
     view.classList.add('open');
     if (!lyricsFrame) lyricsFrame = requestAnimationFrame(lyricsTick);
@@ -7330,10 +7338,19 @@ window.openLyricsView = () => {
     lyricsFrame = 0;
     setTimeout(() => { view.style.display = 'none'; }, 350);
   });
-  // From the card's invitation: written now, for a listener who may ask
+  // Written words not yet timed: timed now, for a listener who may ask
   const s = t && syncedLyrics.get(t.id)?.state;
-  if (t && s?.status === 'none' && !t.lyrics && signedInUser()) askLyrics(t);
+  if (t && s?.status === 'none' && writtenText(s, t.lyrics) && signedInUser()) askLyrics(t);
 };
+
+// Its words changed (the track was edited): what the site said of the old ones is read again
+function forgetSynced(t) {
+  syncedLyrics.delete(t.id);
+  viewDrawn = '';
+  if (!isNow(t)) return;
+  paintPlayerLyrics(t, lyricsLoading(t));
+  loadSynced(t).then(() => { if (isNow(t)) paintPlayerLyrics(t, lyricsLoading(t)); });
+}
 
 // ─── Now-playing colour ───
 // Taken from the cover (see color.js) and laid behind the player as a gradient
