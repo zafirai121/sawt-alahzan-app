@@ -12,7 +12,6 @@ import { clearAction, rememberAction, takeAction } from './pending_auth.js';
 import { countOf, listensCount, RECITERS, tracksCount } from './counts.js';
 import { MAX_ATTEMPTS, STALL_MS, reconnectDelay, shouldRetry } from './audio_recovery.js';
 import { curvedNav } from './curved_nav.js';
-import { lyricsPreview } from './lyrics_preview.js';
 import { BLOCKED_SAID, HOLD_MS, MACHINE_NOTE, MOST_POLLS, NONE_SAID, POLL_MS, TIMING_MORE, TIMING_SAID, activeLine, cardFor, readLyrics, requestLyrics, writtenText } from './synced_lyrics.js';
 
 // Sizes that follow a card's width (cqw: the occasion, radio and mix cards):
@@ -4232,38 +4231,6 @@ window.openTrackDetail = (trackOrId) => {
   if (track) openPage('track-detail-view', () => renderTrackDetail(track), { library: true });
 };
 
-// The poem on the track's page, folded: its first lines, then «عرض الكلمات كاملة» opens
-// all of it as written (and folds it again). Left open while the page is the same
-// track's; another track's page opens folded
-let lyricsOpenFor = null;
-function paintTrackLyrics(track) {
-  const section = $('td-lyrics-section');
-  const box = $('td-lyrics');
-  const more = $('td-lyrics-more');
-  const text = (track.lyrics || '').trim();
-  const { lines, more: hasMore } = lyricsPreview(text);
-  if (lyricsOpenFor !== track.id) lyricsOpenFor = null;
-  section.style.display = lines.length ? 'block' : 'none';
-  if (!lines.length) return;
-  const open = hasMore && lyricsOpenFor === track.id;
-  section.classList.toggle('open', open);
-  section.classList.toggle('folded', hasMore && !open);
-  if (open) box.textContent = text;
-  else box.innerHTML = lines.map((l) => `<div>${esc(l)}</div>`).join('');
-  more.parentElement.style.display = hasMore ? '' : 'none';
-  more.innerHTML = `${open ? 'إخفاء الكلمات' : 'عرض الكلمات كاملة'}${icon('chevron-down')}`;
-  more.setAttribute('aria-expanded', String(open));
-  const toggle = () => {
-    lyricsOpenFor = open ? null : track.id;
-    paintTrackLyrics(track);
-    // Folded again from far below: back up to where the words start
-    if (open && section.getBoundingClientRect().top < 0) section.scrollIntoView({ block: 'start' });
-  };
-  more.onclick = toggle;
-  // The preview itself opens the rest
-  box.onclick = hasMore && !open ? toggle : null;
-}
-
 function renderTrackDetail(track) {
   $('td-cover').src = thumb(track.coverImage, 350);
   $('td-title').textContent = track.title;
@@ -4277,9 +4244,9 @@ function renderTrackDetail(track) {
     track.duration && `<span dir="ltr">${track.duration}</span>`, listensCount(track.listens)].filter(Boolean).join(' • ');
   if (album) $('td-meta').querySelector('.td-album').onclick = () => openAlbum(album);
 
-  // The lyrics and who wrote them, once the track's details are in
+  // Who wrote the words, once the track's details are in. The words themselves are not on
+  // this page, only in the big player (under its cover, and their own sheet)
   const paintDetails = () => {
-    paintTrackLyrics(track);
     const poet = track.credits?.find((c) => c.role === 'الكلمات')?.name;
     $('td-poet').textContent = poet ? `كلمات: ${poet}` : '';
     $('td-poet').style.display = poet ? '' : 'none';

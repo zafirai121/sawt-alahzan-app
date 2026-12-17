@@ -761,17 +761,6 @@ body.np-playing .np-on > .np-bars i:nth-child(4) { animation-duration: 0.75s; an
 .td-meta { font-size: 13px; margin-bottom: 22px; }
 .td-album { all: unset; cursor: pointer; color: #fff; font-weight: 700; }
 .td-album:hover, .td-album:focus-visible { text-decoration: underline; }
-.lyrics-text { white-space: pre-line; font-size: 18px; line-height: 2; font-weight: 600; }
-/* The poem on the track's page, folded: four lines at most (a long one is cut), fading
-   out, the rest under «عرض الكلمات كاملة»; open, all of it as written */
-.td-lyrics { margin-bottom: 30px; scroll-margin-top: 64px; }
-.td-lyrics.folded #td-lyrics {
-  max-height: 8em; overflow: hidden; cursor: pointer;
-  -webkit-mask-image: linear-gradient(to bottom, black 60%, transparent 100%); mask-image: linear-gradient(to bottom, black 60%, transparent 100%);
-}
-.td-lyrics .pv-center { margin-top: 6px; }
-.td-lyrics-more .ic { transition: transform 0.25s ease; }
-.td-lyrics.open .td-lyrics-more .ic { transform: rotate(180deg); }
 
 /* Search */
 .search-input-container { position: relative; width: 100%; }

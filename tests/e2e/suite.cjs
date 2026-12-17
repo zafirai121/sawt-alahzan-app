@@ -940,6 +940,33 @@ async function startServer() {
       expect(posts.length === 1 && !posts.some((x) => x.id === 2402), 'one request, never for a track with no words', posts);
       expect(realErrors(page).length === 0, 'no page errors', realErrors(page));
     }
+
+    // The track's page: its words are not there (only in the big player); who wrote them is
+    {
+      const { page, mock } = await L.newPage(browser, { wavSeconds: 60, hooks: { site } });
+      setUp(mock);
+      Object.assign(mock.db.audio_library.find((t) => t.id === 2401), { poet: 'شاعر القصيدة' });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await L.boot(page, mock);
+      const opened = await L.until(() => page.evaluate(() => {
+        window.openTrackDetail?.(2401);
+        return getComputedStyle(document.getElementById('track-detail-view')).display !== 'none';
+      }));
+      expect(opened, 'the track page opened');
+      const poet = await L.until(() => page.evaluate(() => {
+        const p = document.getElementById('td-poet');
+        return getComputedStyle(p).display !== 'none' && p.textContent;
+      }));
+      expect(poet === 'كلمات: شاعر القصيدة', 'its poet under the reciter, once its details are in', poet);
+      await L.sleep(400);
+      const pageText = await page.evaluate(() => document.getElementById('track-detail-view').innerText);
+      expect(!pageText.includes('السطر رقم') && !pageText.includes('عرض الكلمات كاملة'), 'none of its words on the page', pageText.slice(0, 300));
+      const titles = await page.evaluate(() => [...document.querySelectorAll('#track-detail-view .sub-title')].map((h) => h.textContent.trim()));
+      expect(!titles.includes('الكلمات'), 'no «الكلمات» section', titles);
+      expect(!(await page.$('#td-lyrics-section, #td-lyrics')), 'no lyrics box in the page at all');
+      await page.screenshot({ path: `${shots}/track-page-no-lyrics.png` });
+      expect(realErrors(page).length === 0, 'no page errors', realErrors(page));
+    }
   });
 
   if (server) server.kill();
