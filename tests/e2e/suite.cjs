@@ -797,6 +797,20 @@ async function startServer() {
       const p = document.getElementById('fp-lyrics-preview');
       return { shown: getComputedStyle(box).display !== 'none', synced: p.classList.contains('synced'), lines: [...p.children].map((d) => ({ text: d.textContent, on: d.classList.contains('on') })), text: p.textContent };
     });
+    // Under the cover in the full player
+    const under = (page) => page.evaluate(() => {
+      const u = document.getElementById('fp-cover-lyrics');
+      const cover = document.getElementById('fp-cover').getBoundingClientRect();
+      const r = u.getBoundingClientRect();
+      const on = u.querySelector('.on');
+      const play = document.getElementById('fp-play-btn').getBoundingClientRect();
+      return {
+        shown: getComputedStyle(u).display !== 'none', lines: [...u.children].map((d) => d.textContent), on: on?.textContent || '',
+        gold: on ? getComputedStyle(on).backgroundImage : '', plain: u.querySelectorAll('.plain').length,
+        below: r.top >= cover.bottom - 1, height: Math.round(r.height), wide: u.scrollWidth <= u.clientWidth + 1,
+        playBottom: Math.round(play.bottom), screen: window.innerHeight,
+      };
+    });
     const view = (page) => page.evaluate(() => {
       const v = document.getElementById('lyrics-view');
       const on = v.querySelector('.ly-line.on');
@@ -830,6 +844,15 @@ async function startServer() {
       await openPlayer(page);
       const c = await L.until(async () => { const x = await card(page); return x.synced && x.lines.length ? x : null; });
       expect(c?.shown && c.lines.length === 3, 'the card: three lines of the timed words', c);
+      // Under the cover too: the line sung in gold, and the next (once the player has come all the way up)
+      await L.until(() => page.evaluate(() => Math.abs(document.getElementById('full-player-view').getBoundingClientRect().top) < 1), 4000);
+      await page.evaluate(() => { document.querySelector('#full-player-view .fp-scroll').scrollTop = 0; });
+      await L.sleep(400);
+      const u = await L.until(async () => { const x = await under(page); return x.on ? x : null; }, 4000);
+      expect(u?.shown && u.below && /linear-gradient/.test(u.gold), 'under the cover: the line sung, in the gold gradient', u);
+      expect(u?.lines.length === 2 && u.lines[0] === u.on && u.height === 52, 'with the next line after it, always two lines tall', u);
+      expect(u?.playBottom <= u?.screen, 'the play button still on the first screen at 320x640', u && { play: u.playBottom, screen: u.screen });
+      await page.screenshot({ path: `${shots}/lyrics-320-under-cover.png` });
       await page.evaluate(() => document.getElementById('fp-lyrics-box').scrollIntoView({ block: 'center' }));
       await L.sleep(300);
       await page.screenshot({ path: `${shots}/lyrics-320-card.png` });
@@ -857,6 +880,8 @@ async function startServer() {
       await playTitle(page, BLANK);
       await openPlayer(page);
       expect(await noCardFor(page, 2402), 'no words written: no lyrics card');
+      const blankUnder = await under(page);
+      expect(!blankUnder.shown, 'and nothing under the cover', blankUnder);
 
       await page.goBack();
       await L.sleep(400);
@@ -864,6 +889,12 @@ async function startServer() {
       await openPlayer(page);
       const c2 = await L.until(async () => { const x = await card(page); return x.shown && x.text.includes('السطر رقم 1') ? x : null; });
       expect(c2 && !c2.synced, 'written words not timed yet: the card shows them as written', c2?.text);
+      await L.until(() => page.evaluate(() => Math.abs(document.getElementById('full-player-view').getBoundingClientRect().top) < 1), 4000);
+      await page.evaluate(() => { document.querySelector('#full-player-view .fp-scroll').scrollTop = 0; });
+      await L.sleep(400);
+      const u2 = await under(page);
+      expect(u2.shown && u2.plain === 2 && u2.lines[0] === 'السطر رقم 1 من القصيدة' && !u2.on, 'under the cover: the first two written lines, not lit', u2);
+      await page.screenshot({ path: `${shots}/lyrics-320-under-cover-written.png` });
       await page.click('#fp-lyrics-box');
       await L.until(async () => (await view(page)).open);
       await L.sleep(400);

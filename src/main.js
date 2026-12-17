@@ -284,7 +284,7 @@ const lyricsReads = new Map();    // track id → the read under way
 const lyricsAsks = new Map();     // track id → the request under way
 const lyricsFollowed = new Set(); // track ids read again every few seconds while being timed
 const LYRICS_ACTS = { ask: 'زامِن الكلمات مع الصوت', signin: 'تسجيل الدخول', retry: 'حاول مجدداً' };
-let previewLine = -2; // the line lit in the player's card
+let previewLine = -2; // the line lit in the player's card (and under the cover)
 let viewDrawn = '';   // what the lyrics view shows (track and state), so it is drawn once
 let viewLine = -2;    // the line lit there
 let heldUntil = 0;    // the listener scrolled the words themselves: left there until then
@@ -7201,8 +7201,18 @@ function paintPlayerLyrics(t, loading) {
   preview.classList.toggle('synced', card.kind === 'lines');
   preview.classList.toggle('note', card.kind === 'note');
   previewLine = -2;
+  // Under the cover: the same words, while they are there
+  const under = $('fp-cover-lyrics');
+  under.style.display = card.kind === 'lines' || card.kind === 'text' ? '' : 'none';
+  under.classList.remove('moved');
   if (card.kind === 'lines') paintLyricsPreview();
-  else preview.textContent = card.text || '';
+  else {
+    preview.textContent = card.text || '';
+    // Written, not yet timed: its first two lines, as written
+    under.innerHTML = card.kind === 'text'
+      ? card.text.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 2).map((l) => `<div class="plain">${esc(l)}</div>`).join('')
+      : '';
+  }
   paintLyricsView();
 }
 
@@ -7216,6 +7226,12 @@ function paintLyricsPreview() {
   const from = Math.max(i, 0);
   $('fp-lyrics-preview').innerHTML = s.lines.slice(from, from + 3)
     .map((l, k) => `<div class="${k === 0 && i >= 0 ? 'on' : ''}">${esc(l.text)}</div>`).join('');
+  // Under the cover: the line sung and the next, coming up as the voice moves on
+  const under = $('fp-cover-lyrics');
+  under.innerHTML = s.lines.slice(from, from + 2)
+    .map((l, k) => `<div class="${k === 0 && i >= 0 ? 'on' : ''}">${esc(l.text)}</div>`).join('');
+  under.classList.remove('moved');
+  if (i >= 0) { void under.offsetWidth; under.classList.add('moved'); }
 }
 audio.addEventListener('timeupdate', paintLyricsPreview);
 audio.addEventListener('seeked', paintLyricsPreview);

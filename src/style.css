@@ -1101,6 +1101,24 @@ button.stat-box:active { opacity: 0.7; }
   margin: 0 auto 4vh; box-shadow: 0 10px 30px rgba(0,0,0,0.5); background: var(--dark-surface);
 }
 .fp-title-row { width: 100%; display: flex; justify-content: space-between; align-items: center; margin-bottom: 2vh; }
+/* The words under the cover: always two lines tall, so nothing under it moves as the
+   lines change. The line sung (gold) may take both; the next line (dim) shows only
+   when it leaves room, and is cut whole, never half (both lines are 26px tall) */
+.fp-cover-lyrics {
+  width: 100%; max-width: 72vmin; height: 52px; margin: -2vh auto 2.5vh; overflow: hidden; cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; text-align: center;
+  font-size: 16px; line-height: 26px; font-weight: 800; -webkit-tap-highlight-color: transparent;
+}
+.fp-cover-lyrics > div {
+  max-width: 100%; display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; flex-shrink: 0;
+  color: rgba(255,255,255,0.55); font-weight: 700; -webkit-line-clamp: 1;
+}
+.fp-cover-lyrics > div.on { background: var(--gold); -webkit-background-clip: text; background-clip: text; color: transparent; font-weight: 800; -webkit-line-clamp: 2; }
+.fp-cover-lyrics > div.plain { color: rgba(255,255,255,0.85); }
+.fp-cover-lyrics.moved > div { animation: fcl-in 0.35s ease-out both; }
+.fp-cover-lyrics.moved > div + div { animation-delay: 0.05s; }
+@keyframes fcl-in { from { opacity: 0; transform: translateY(10px); } }
+@media (prefers-reduced-motion: reduce) { .fp-cover-lyrics.moved > div { animation: none; } }
 .fp-title-row h2 { font-size: 23px; font-weight: 800; margin-bottom: 4px; }
 .fp-artist { color: rgba(255,255,255,0.6); font-size: 16px; cursor: pointer; padding: 8px 0; margin: -8px 0; }
 .fp-like { font-size: 26px; }
