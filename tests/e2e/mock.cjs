@@ -177,7 +177,7 @@ function createMock(opts = {}) {
     // The library's files, when this test has them (otherwise none, as before they were made)
     if (url.origin === 'https://soutalahzan.com' && url.pathname.startsWith('/library/v1/') && opts.libraryFiles) {
       log.push({ method, path: url.pathname, kind: 'files', query: url.search });
-      files ??= libraryFiles(db, opts.libraryFiles);
+      files ??= libraryFiles(db, opts.libraryFiles, opts.libraryFiles === 'behind' ? 1000 : 2);
       const file = files[url.pathname];
       return route.fulfill({ status: file ? 200 : 404, headers: { ...cors, 'content-type': 'application/json' }, body: file || '' });
     }

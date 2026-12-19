@@ -338,6 +338,11 @@ async function libraryFromFiles() {
     answer(supabase.from('audio_library').select(TRACK_COLUMNS).order('listen_count', { ascending: false }).limit(40)),
     snapshot.reciters ? Promise.resolve(snapshot.reciters) : answer(supabase.from('reciters').select('id,name,image_url').limit(1000)),
   ]);
+  // A whole page added since the files were made: they are too far behind to fill the gap, so the database's pages are read
+  if ((added?.length || 0) >= PAGE_SIZE) {
+    console.warn('Library files too far behind; reading the database');
+    return null;
+  }
   const tracks = withAdded(snapshot.rows.map(mapTrack), (added || []).map(mapTrack), merged);
   return {
     tracks,

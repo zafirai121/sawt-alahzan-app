@@ -758,7 +758,7 @@ async function startServer() {
     expect(realErrors(page).length === 0, 'no page errors', realErrors(page));
   });
 
-  await test('T23', 'The library from its files on soutalahzan.com: one small database request for the tracks added since; a file not what its pointer says: the database\'s pages', async ({ browser, expect }) => {
+  await test('T23', 'The library from its files on soutalahzan.com: one small database request for the tracks added since; a file not what its pointer says, or too far behind: the database\'s pages', async ({ browser, expect }) => {
     {
       const { page, mock } = await L.newPage(browser, { libraryFiles: true });
       await L.boot(page, mock);
@@ -780,6 +780,18 @@ async function startServer() {
       await L.until(() => L.pageReqs(mock).length >= 3);
       await L.sleep(500);
       expect(L.pageReqs(mock).length === 3, 'the file refused: the three pages read from the database', L.pageReqs(mock).length);
+      const r = await L.search(page, 'قصيدة الصفحة الأخيرة');
+      expect(r.includes('رادود 8'), 'the whole library searchable all the same');
+      expect(realErrors(page).length === 0, 'no page errors', realErrors(page));
+    }
+    {
+      // A whole page added since the files were made: the gap is not filled from one page, the database's pages are read
+      const { page, mock } = await L.newPage(browser, { libraryFiles: 'behind' });
+      await L.boot(page, mock);
+      await L.until(() => L.pageReqs(mock).length >= 4);
+      await L.sleep(500);
+      const asked = L.pageReqs(mock).map((e) => e.query);
+      expect(asked.length === 4 && /id=gt\./.test(asked[0]), 'the page added since, then the three pages of the database', asked);
       const r = await L.search(page, 'قصيدة الصفحة الأخيرة');
       expect(r.includes('رادود 8'), 'the whole library searchable all the same');
       expect(realErrors(page).length === 0, 'no page errors', realErrors(page));
