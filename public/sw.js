@@ -12,7 +12,9 @@ const AUDIO_CACHE = 'sawt-alahzan-audio-cache-v1';
 const MEDIA_HOSTS = new Set(['soutalahzan.com', 'pub-8168942d67ae4c1fb48c404f11458b4a.r2.dev']);
 const SUPABASE_HOST = 'ckhtndmrcypkqrpjlzli.supabase.co';
 const FONT_HOSTS = new Set(['fonts.googleapis.com', 'fonts.gstatic.com']);
-const isMedia = (url) => MEDIA_HOSTS.has(url.hostname)
+// The library's files (library/v1/) are no media: they pass through, and the
+// browser's own cache keeps them (their names change with their content)
+const isMedia = (url) => (MEDIA_HOSTS.has(url.hostname) && !url.pathname.startsWith('/library/'))
   || (url.hostname === SUPABASE_HOST && url.pathname.startsWith('/storage/'));
 
 self.addEventListener('install', () => self.skipWaiting());

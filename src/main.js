@@ -8,6 +8,7 @@ import { readTags, readDuration, shrinkCover, fixTag, cleanText, shownTitle, gue
 import { COMMENTS_PAGE, MAX_COMMENT, SOME_LISTENER, cleanName, commentAvatar, commentBody, commentTime, mayBeListeners, readSocial, smallCount, socialError, uploadDate, uploaderName } from './social.js';
 import { LOGIN_GATE, TURNSTILE_SITE_KEY, TURNSTILE_TEST_KEY, gateAnswer, gateMessage } from './login.js';
 import { isStale, merged, retryDelay } from './refresh.js';
+import { loadSnapshot, mostListened, withAdded } from './library_snapshot.js';
 import { clearAction, rememberAction, takeAction } from './pending_auth.js';
 import { countOf, listensCount, RECITERS, tracksCount } from './counts.js';
 import { MAX_ATTEMPTS, STALL_MS, reconnectDelay, shouldRetry } from './audio_recovery.js';
@@ -319,10 +320,46 @@ async function fetchTrackPage(from) {
 
 let loadState = 'idle'; // loading → ready, or failed (retried when the connection returns)
 
+// The library from its files on soutalahzan.com (library_snapshot.js), with
+// what the database adds: the tracks added since the file was made, the most
+// listened now, and the reciters when their file failed. Null when the files
+// can't be had: the database's pages are read instead.
+async function libraryFromFiles() {
+  let snapshot;
+  try {
+    snapshot = await loadSnapshot();
+  } catch (err) {
+    console.warn('Library files not read; reading the database:', err);
+    return null;
+  }
+  const answer = (p) => p.then(({ data, error }) => (error ? null : data), () => null);
+  const [added, popular, reciterList] = await Promise.all([
+    answer(supabase.from('audio_library').select(TRACK_COLUMNS).gt('id', snapshot.maxId).order('id', { ascending: false }).limit(PAGE_SIZE)),
+    answer(supabase.from('audio_library').select(TRACK_COLUMNS).order('listen_count', { ascending: false }).limit(40)),
+    snapshot.reciters ? Promise.resolve(snapshot.reciters) : answer(supabase.from('reciters').select('id,name,image_url').limit(1000)),
+  ]);
+  const tracks = withAdded(snapshot.rows.map(mapTrack), (added || []).map(mapTrack), merged);
+  return {
+    tracks,
+    popular: popular?.length ? popular.map(mapTrack) : mostListened(tracks),
+    reciterRows: reciterList || [],
+  };
+}
+
 async function loadData() {
   if (loadState === 'loading' || loadState === 'ready') return;
   loadState = 'loading';
   showLoading();
+  const files = await libraryFromFiles();
+  if (files) {
+    allTracks = files.tracks;
+    popularTracks = files.popular;
+    reciterRows = files.reciterRows;
+    missingPages = [];
+    libraryShown();
+    libraryRead();
+    return;
+  }
   let first, popular, recRes;
   try {
     [first, popular, recRes] = await Promise.all([
@@ -336,12 +373,22 @@ async function loadData() {
     showOfflineHome();
     return;
   }
-  loadState = 'ready';
-  loadedAt = Date.now();
-  dataVersion++;
   allTracks = first.rows.map(mapTrack);
   popularTracks = (popular.data || []).map(mapTrack);
   reciterRows = recRes.data || [];
+  libraryShown();
+
+  // The rest of the library, in parallel, without holding up the first screen
+  const rest = [];
+  for (let from = PAGE_SIZE; from < (first.count || 0); from += PAGE_SIZE) rest.push(from);
+  await loadRestPages(rest);
+}
+
+// The first screen, once tracks have come (all of them from the files, or the database's first page)
+function libraryShown() {
+  loadState = 'ready';
+  loadedAt = Date.now();
+  dataVersion++;
   buildReciters(reciterRows);
   renderHome();
   resolveDataReady();
@@ -349,11 +396,6 @@ async function loadData() {
   // Back online after the offline screen: redraw whatever page is open
   if (currentTab !== 'home' || navStack.some((e) => e.type === 'page')) refreshOpenViews();
   handleDeepLink();
-
-  // The rest of the library, in parallel, without holding up the first screen
-  const rest = [];
-  for (let from = PAGE_SIZE; from < (first.count || 0); from += PAGE_SIZE) rest.push(from);
-  await loadRestPages(rest);
 }
 
 // A page of the library, asked again when it fails: supabase-js retries only
@@ -407,6 +449,16 @@ async function refreshLibrary() {
   if (loadState !== 'ready' || loadingRest || refreshing || !isStale(loadedAt, Date.now())) return;
   refreshing = true;
   try {
+    const files = await libraryFromFiles();
+    if (files) {
+      loadedAt = Date.now();
+      missingPages = [];
+      allTracks = files.tracks;
+      popularTracks = files.popular;
+      if (files.reciterRows.length) reciterRows = files.reciterRows;
+      libraryRead();
+      return;
+    }
     const [first, popular, recRes] = await Promise.all([
       fetchTrackPage(0),
       supabase.from('audio_library').select(TRACK_COLUMNS).order('listen_count', { ascending: false }).limit(40),

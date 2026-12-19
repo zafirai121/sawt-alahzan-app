@@ -97,8 +97,34 @@ function applyFilters(rows, params) {
     else if (op === 'neq') rows = rows.filter((r) => String(r[k]) !== val);
     else if (op === 'in') { const set = new Set(val.replace(/^\(|\)$/g, '').split(',').map((s) => s.replace(/^"|"$/g, ''))); rows = rows.filter((r) => set.has(String(r[k]))); }
     else if (op === 'is') rows = rows.filter((r) => (val === 'null' ? r[k] == null : true));
+    else if (op === 'gt') rows = rows.filter((r) => Number(r[k]) > Number(val));
+    else if (op === 'lt') rows = rows.filter((r) => Number(r[k]) < Number(val));
   }
   return rows;
+}
+
+// The library's files on soutalahzan.com (src/library_snapshot.js), made from
+// the library as the website makes them, but for its [newest] tracks, added
+// since (the app asks the database for those). "tampered": the tracks file
+// is not what its pointer says.
+const FILE_COLUMNS = ['id', 'title', 'file_name', 'reciter_name', 'reciter_id', 'image_url', 'file_url', 'category', 'duration', 'listen_count', 'user_id', 'album'];
+function libraryFiles(db, mode, newest = 2) {
+  const { createHash } = require('node:crypto');
+  const pick = (row, cols) => Object.fromEntries(cols.filter((c) => c in row).map((c) => [c, row[c]]));
+  const tracks = [...db.audio_library].sort((a, b) => b.id - a.id).slice(newest).map((r) => pick(r, FILE_COLUMNS));
+  const reciters = db.reciters.map((r) => pick(r, ['id', 'name', 'image_url']));
+  const at = new Date().toISOString();
+  const pointer = { version: 1, generated_at: at, checked_at: at, content_hash: '0'.repeat(64) };
+  const files = {};
+  for (const [kind, list] of [['tracks', tracks], ['reciters', reciters]]) {
+    const body = JSON.stringify(list);
+    const sha = createHash('sha256').update(body).digest('hex');
+    const path = `/library/v1/${kind}-${sha.slice(0, 16)}.json`;
+    files[path] = mode === 'tampered' && kind === 'tracks' ? JSON.stringify(list.slice(1)) : body;
+    pointer[kind] = { url: `https://soutalahzan.com${path}`, sha256: sha, count: list.length, bytes: Buffer.byteLength(body), ...(kind === 'tracks' && { max_id: list[0].id }) };
+  }
+  files['/library/v1/latest.json'] = JSON.stringify(pointer);
+  return files;
 }
 
 function createMock(opts = {}) {
@@ -107,6 +133,7 @@ function createMock(opts = {}) {
   const hooks = opts.hooks || {}; // per-test changes: (req) => response | undefined
   const wav = silentWav(opts.wavSeconds || 1);
   let uploadsN = 0;
+  let files = null;
 
   async function handle(route) {
     const req = route.request();
@@ -146,6 +173,13 @@ function createMock(opts = {}) {
         return u ? json(200, sessionFor(u)) : json(401, { next: null });
       }
       return json(200, {});
+    }
+    // The library's files, when this test has them (otherwise none, as before they were made)
+    if (url.origin === 'https://soutalahzan.com' && url.pathname.startsWith('/library/v1/') && opts.libraryFiles) {
+      log.push({ method, path: url.pathname, kind: 'files', query: url.search });
+      files ??= libraryFiles(db, opts.libraryFiles);
+      const file = files[url.pathname];
+      return route.fulfill({ status: file ? 200 : 404, headers: { ...cors, 'content-type': 'application/json' }, body: file || '' });
     }
     if (url.origin !== SB) return route.abort(); // fonts and anything else: offline
 

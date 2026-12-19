@@ -758,6 +758,34 @@ async function startServer() {
     expect(realErrors(page).length === 0, 'no page errors', realErrors(page));
   });
 
+  await test('T23', 'The library from its files on soutalahzan.com: one small database request for the tracks added since; a file not what its pointer says: the database\'s pages', async ({ browser, expect }) => {
+    {
+      const { page, mock } = await L.newPage(browser, { libraryFiles: true });
+      await L.boot(page, mock);
+      await L.sleep(800);
+      const files = mock.log.filter((e) => e.kind === 'files').map((e) => e.path.replace(/-[0-9a-f]{16}/, '-…'));
+      expect(files.includes('/library/v1/latest.json') && files.includes('/library/v1/tracks-….json') && files.includes('/library/v1/reciters-….json'), 'pointer and both files read', files);
+      const asked = L.pageReqs(mock).map((e) => e.query);
+      expect(asked.length === 1 && /id=gt\.2498/.test(asked[0]), 'only the tracks added since the file asked of the database', asked);
+      expect(!mock.log.some((e) => e.path === '/rest/v1/reciters'), 'reciters from their file, not the database');
+      let r = await L.search(page, 'قصيدة الصفحة الأخيرة');
+      expect(r.includes('رادود 8'), 'a track from the file (the oldest) is found');
+      r = await L.search(page, 'مقطع تجريبي 2500');
+      expect(r.includes('مقطع تجريبي 2500'), 'a track added since the file is found');
+      expect(realErrors(page).length === 0, 'no page errors', realErrors(page));
+    }
+    {
+      const { page, mock } = await L.newPage(browser, { libraryFiles: 'tampered' });
+      await L.boot(page, mock);
+      await L.until(() => L.pageReqs(mock).length >= 3);
+      await L.sleep(500);
+      expect(L.pageReqs(mock).length === 3, 'the file refused: the three pages read from the database', L.pageReqs(mock).length);
+      const r = await L.search(page, 'قصيدة الصفحة الأخيرة');
+      expect(r.includes('رادود 8'), 'the whole library searchable all the same');
+      expect(realErrors(page).length === 0, 'no page errors', realErrors(page));
+    }
+  });
+
   await test('T22', 'Synced lyrics: the written words timed, the line sung lit in gold, a line pressed plays from it; no words written, no card; a visitor is asked to sign in; a member has them timed', async ({ browser, expect }) => {
     const SYNCED = 'قصيدة الكلمات المتزامنة';
     const WRITTEN = 'قصيدة كلماتها مكتوبة';
