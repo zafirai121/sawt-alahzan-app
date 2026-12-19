@@ -251,8 +251,14 @@ function mapTrack(row) {
   return track;
 }
 
-// A track's full row (lyrics, date added, and who wrote / composed it when the
-// row says so), fetched when the track is opened or played
+// A track's details (its words and the date it was added), fetched when the track
+// is opened or played. Named, not '*': the row also carries the synced lines
+// (several times the words, and read from the site), and grows with each column
+// added to the table.
+const DETAIL_COLUMNS = 'id,lyrics,created_at';
+// Columns a row may carry for who wrote / composed / produced it. None of them is
+// in the table yet, so they are not asked for (asking for a column the table lacks
+// fails the whole request): one added goes into DETAIL_COLUMNS too.
 const CREDIT_FIELDS = [
   ['الكلمات', ['poet', 'poet_name', 'lyricist', 'writer']],
   ['الألحان', ['composer', 'composer_name', 'melody']],
@@ -263,7 +269,7 @@ const detailRequests = new Map();
 function loadDetails(track) {
   if (track.detailed) return Promise.resolve(track);
   if (!detailRequests.has(track.id)) {
-    detailRequests.set(track.id, supabase.from('audio_library').select('*').eq('id', track.id).maybeSingle()
+    detailRequests.set(track.id, supabase.from('audio_library').select(DETAIL_COLUMNS).eq('id', track.id).maybeSingle()
       .then(({ data, error }) => {
         if (error) throw error;
         track.lyrics = typeof data?.lyrics === 'string' ? data.lyrics.trim() : '';

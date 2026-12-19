@@ -884,6 +884,10 @@ async function startServer() {
       await openPlayer(page);
       const c = await L.until(async () => { const x = await card(page); return x.synced && x.lines.length ? x : null; });
       expect(c?.shown && c.lines.length === 3, 'the card: three lines of the timed words', c);
+      // Its details asked for by name: the words and the date, not the whole row with its synced lines
+      const details = mock.log.filter((e) => e.path === '/rest/v1/audio_library' && e.method === 'GET' && /id=eq\.2400/.test(e.query || ''))
+        .map((e) => new URLSearchParams(e.query).get('select'));
+      expect(details.length >= 1 && details.every((sel) => sel === 'id,lyrics,created_at'), 'the track\'s details: id, lyrics and created_at only', details);
       // Under the cover too: the line sung in gold, and the next (once the player has come all the way up)
       await L.until(() => page.evaluate(() => Math.abs(document.getElementById('full-player-view').getBoundingClientRect().top) < 1), 4000);
       await page.evaluate(() => { document.querySelector('#full-player-view .fp-scroll').scrollTop = 0; });
