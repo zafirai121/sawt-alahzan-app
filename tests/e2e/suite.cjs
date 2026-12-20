@@ -1009,6 +1009,50 @@ async function startServer() {
     }
   });
 
+  await test('T24', 'Covers at the smallest copy as wide as they are drawn (192/384/640); a copy not made yet: the 640 one, then the cover as stored', async ({ browser, expect }) => {
+    const { PNG } = require('./mock.cjs');
+    const noTiny = (id) => id % 7 === 0;   // only its 640 copy made (an upload of the last hours)
+    const noCopy = (id) => id % 11 === 0;  // no copy at all yet
+    const cover = (url) => {
+      const m = /^\/(?:thumbs\/(\d+)\/)?covers\/(\d+)\.jpg$/.exec(url.pathname);
+      if (url.pathname.startsWith('/cdn-cgi/')) return { status: 200, headers: { 'content-type': 'image/png' }, body: PNG };
+      if (!m) return undefined;
+      const size = Number(m[1] || 0), id = Number(m[2]);
+      const missing = size && (noCopy(id) || (size < 640 && noTiny(id)));
+      return missing ? { status: 404, headers: { 'content-type': 'text/plain' }, body: 'not found' } : { status: 200, headers: { 'content-type': 'image/png' }, body: PNG };
+    };
+    const { page, mock } = await L.newPage(browser, { hooks: { cover } });
+    for (const t of mock.db.audio_library) t.image_url = `https://soutalahzan.com/covers/${t.id}.jpg`;
+    await L.boot(page, mock);
+    await L.sleep(1500);
+    // What was asked for each cover, in order: its copies (192/384/640) and the cover as stored (resized ones aside)
+    const byId = new Map();
+    for (const e of mock.log.filter((x) => x.kind === 'cover' && !x.path.startsWith('/cdn-cgi/'))) {
+      const m = /^\/(?:thumbs\/(\d+)\/)?covers\/(\d+)\.jpg$/.exec(e.path);
+      if (m) byId.set(Number(m[2]), [...(byId.get(Number(m[2])) || []), m[1] || 'cover']);
+    }
+    const seen = [...byId.keys()];
+    const sizes = [].concat(...byId.values());
+    expect(seen.length >= 6, 'covers of the home page asked for', seen.length);
+    expect(sizes.includes('192') && sizes.includes('384'), 'list covers at their 192 and 384 copies', [...new Set(sizes)]);
+    const plain = seen.filter((id) => !noTiny(id) && !noCopy(id));
+    expect(plain.length > 0 && plain.every((id) => !byId.get(id).includes('cover')), 'a cover with its copies made: never asked for as stored', plain.filter((id) => byId.get(id).includes('cover')).map((id) => [id, byId.get(id)]));
+    const small = plain.flatMap((id) => byId.get(id));
+    expect(small.filter((x) => x === '640').length < small.filter((x) => x !== '640').length, 'most covers smaller than the 640 copy', small.length);
+    expect(seen.filter((id) => noTiny(id) && !noCopy(id)).every((id) => !byId.get(id).includes('cover')), 'a cover with only its 640 copy made: never asked for as stored');
+    expect(seen.filter((id) => noCopy(id)).every((id) => { const a = byId.get(id); const i = a.indexOf('cover'); return i < 0 || a.slice(0, i).includes('640') || a.slice(0, i).length === 0; }), 'no copy at all: asked for as stored only after its 640 copy', seen.filter((id) => noCopy(id)).map((id) => [id, byId.get(id)]));
+    // The covers the page has loaded (those further along a row load as they come into view)
+    const shown = await page.evaluate(() => [...document.querySelectorAll('img')].filter((i) => i.complete && /soutalahzan\.com\/(thumbs|covers)\//.test(i.src)).map((i) => ({ src: i.src, w: i.naturalWidth })));
+    const idOf = (src) => Number(/(\d+)\.jpg/.exec(src)[1]);
+    const sizeOf = (src) => (/\/thumbs\/(\d+)\//.exec(src) || [, 'cover'])[1];
+    expect(shown.length >= 6 && shown.every((i) => i.w > 0), 'every cover loaded drawn, none broken', shown.filter((i) => !i.w).slice(0, 5));
+    expect(shown.some((i) => noTiny(idOf(i.src)) && !noCopy(idOf(i.src)) && sizeOf(i.src) === '640'), 'a cover with only its 640 copy made: drawn from it', shown.filter((i) => noTiny(idOf(i.src))).slice(0, 5));
+    expect(shown.some((i) => noCopy(idOf(i.src)) && sizeOf(i.src) === 'cover'), 'a cover with no copy made yet: drawn as stored', shown.filter((i) => noCopy(idOf(i.src))).slice(0, 5));
+    expect(shown.some((i) => !noTiny(idOf(i.src)) && !noCopy(idOf(i.src)) && sizeOf(i.src) === '192'), 'the others drawn from their small copies');
+    const errors = realErrors(page).filter((e) => !/status of 404/.test(e));
+    expect(errors.length === 0, 'no page errors (the copies not made yet answer 404)', errors);
+  });
+
   if (server) server.kill();
   const failed = results.filter((r) => r.status !== 'passed');
   console.log(`
