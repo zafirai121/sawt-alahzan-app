@@ -299,21 +299,6 @@ let lyricsFrame = 0;
 // Still being read: its plain words or what the site has
 const lyricsLoading = (t) => t.lyrics === undefined || !syncedLyrics.has(t.id);
 
-// A reciter's bio, when the reciters table carries one
-const reciterBios = new Map(); // db id → text ('' = none)
-function loadReciterBio(r) {
-  if (!r?.dbId) return Promise.resolve('');
-  if (reciterBios.has(r.dbId)) return Promise.resolve(reciterBios.get(r.dbId));
-  return supabase.from('reciters').select('*').eq('id', Number(r.dbId)).maybeSingle()
-    .then(({ data, error }) => {
-      if (error) throw error;
-      const bio = textOf(data, ['bio', 'about', 'description']) || '';
-      reciterBios.set(r.dbId, bio);
-      return bio;
-    })
-    .catch(() => '');
-}
-
 async function fetchTrackPage(from) {
   const { data, error, count } = await supabase
     .from('audio_library')
@@ -3608,12 +3593,9 @@ function renderReciterPage(name) {
     view.querySelector('.rc-featuring').append(thisIs, radioCard(radioSeed, name));
   }
 
-  // About: the photo, the name, the listens, follow, and the bio
+  // About: the photo, the name, the listens, follow, and how many (the reciters table has no bio)
   view.querySelector('.rc-about-follow').appendChild(followCapsule(r));
-  const bio = view.querySelector('.rc-bio');
-  const paintBio = (text) => { bio.textContent = text || `قصائد ${name} على صوت الأحزان: ${formatCount(list.length)} قصيدة.`; };
-  paintBio(reciterBios.get(r.dbId));
-  if (r.dbId) loadReciterBio(r).then((text) => { if (text && bio.isConnected) paintBio(text); });
+  view.querySelector('.rc-bio').textContent = `قصائد ${name} على صوت الأحزان: ${formatCount(list.length)} قصيدة.`;
 
   if (fans.length) view.querySelector('.rc-fans').appendChild(scroller(fans, reciterCard));
 
@@ -6998,19 +6980,15 @@ function paintPlayerExtras(t) {
   const works = [...tracksOf(t.reciterName)].sort((a, b) => b.listens - a.listens);
   const openReciter = () => closeOverlayThen(() => openArtistDetail(t.reciterName));
 
-  // 1. About the reciter: photo, numbers, bio (or their best-known work)
+  // 1. About the reciter: photo, numbers, their best-known work (the reciters table has no bio)
   $('fp-about').style.display = known ? '' : 'none';
   $('fp-about-img').src = thumb(r.image || t.coverImage, 400);
   $('fp-about-name').textContent = r.name;
   $('fp-about-stats').textContent = `${tracksCount(works.length)} • ${listensCount(works.reduce((sum, x) => sum + x.listens, 0))}`;
   const famous = works.slice(0, 3).map((x) => `«${x.title}»`).join('، ');
-  const paintBio = (bio) => {
-    const text = bio || (famous && `أشهر أعماله في صوت الأحزان: ${famous}.`);
-    $('fp-about-text').textContent = text;
-    $('fp-about-text').style.display = text ? '' : 'none';
-  };
-  paintBio(reciterBios.get(r.dbId));
-  if (known) loadReciterBio(r).then((bio) => { if (bio && currentTrack === t) paintBio(bio); });
+  const about = famous ? `أشهر أعماله في صوت الأحزان: ${famous}.` : '';
+  $('fp-about-text').textContent = about;
+  $('fp-about-text').style.display = about ? '' : 'none';
   $('fp-about').onclick = openReciter;
   $('fp-about-follow').replaceChildren(followButton(r));
 

@@ -888,6 +888,9 @@ async function startServer() {
       const details = mock.log.filter((e) => e.path === '/rest/v1/audio_library' && e.method === 'GET' && /id=eq\.2400/.test(e.query || ''))
         .map((e) => new URLSearchParams(e.query).get('select'));
       expect(details.length >= 1 && details.every((sel) => sel === 'id,lyrics,created_at'), 'the track\'s details: id, lyrics and created_at only', details);
+      // The reciter's card under it: from the library, no database request for a bio (the table has none)
+      const bios = mock.log.filter((e) => e.path === '/rest/v1/reciters' && /id=eq\./.test(e.query || '')).map((e) => e.query);
+      expect(bios.length === 0, 'no request for a reciter\'s bio', bios);
       // Under the cover too: the line sung in gold, and the next (once the player has come all the way up)
       await L.until(() => page.evaluate(() => Math.abs(document.getElementById('full-player-view').getBoundingClientRect().top) < 1), 4000);
       await page.evaluate(() => { document.querySelector('#full-player-view .fp-scroll').scrollTop = 0; });
