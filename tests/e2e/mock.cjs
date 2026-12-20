@@ -174,6 +174,11 @@ function createMock(opts = {}) {
       }
       return json(200, {});
     }
+    // Covers on soutalahzan.com (as stored, their small copies, resized), when this test serves them
+    if (url.origin === 'https://soutalahzan.com' && hooks.cover) {
+      const r = await hooks.cover(url, req);
+      if (r) { log.push({ method, path: url.pathname, kind: 'cover', query: url.search, status: r.status }); return route.fulfill({ headers: cors, ...r }); }
+    }
     // The library's files, when this test has them (otherwise none, as before they were made)
     if (url.origin === 'https://soutalahzan.com' && url.pathname.startsWith('/library/v1/') && opts.libraryFiles) {
       log.push({ method, path: url.pathname, kind: 'files', query: url.search });
@@ -319,4 +324,4 @@ function createMock(opts = {}) {
   return { db, log, hooks, handle, USERS, sessionFor };
 }
 
-module.exports = { createMock, USERS, sessionFor, SB, SOCIAL, NAMELESS };
+module.exports = { PNG, createMock, USERS, sessionFor, SB, SOCIAL, NAMELESS };
