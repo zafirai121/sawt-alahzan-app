@@ -28,7 +28,7 @@ const META = block("audio.addEventListener('loadedmetadata', () => {\n  if (rec.
   .replace("audio.addEventListener('loadedmetadata', ", '');
 
 // A player at `at` seconds in the queue's track `index`
-function player({ at = 0, index = 1, paused = false, broken = false, interrupted = false, error = null, resumeAt = null } = {}) {
+function player({ at = 0, index = 1, paused = false, broken = false, interrupted = false, error = null, resumeAt = null, saved = {} } = {}) {
   const queue = [{ id: 1, audioUrl: 'https://x.test/1.mp3' }, { id: 2, audioUrl: 'https://x.test/2.mp3' }];
   const calls = { reload: 0, play: 0, playTrack: [] };
   const audio = {
@@ -40,13 +40,15 @@ function player({ at = 0, index = 1, paused = false, broken = false, interrupted
   // A new connection for the same file: no data yet, the element says 0
   const loadSource = async (url) => { calls.reload++; Object.assign(audio, { src: url, currentTime: 0, readyState: 0, error: null }); };
   const window = {};
-  const make = new Function('audio', 'rec', 'window', 'queue', 'queueIndex', 'currentTrack', 'loadSource', 'playTrack', 'clearRecoveryTimers', `
+  // Where a track plays from (src/offline_audio.js): its download when it has one
+  const playUrl = async (t) => saved[t.id] ?? t.audioUrl;
+  const make = new Function('audio', 'rec', 'window', 'queue', 'queueIndex', 'currentTrack', 'loadSource', 'playTrack', 'clearRecoveryTimers', 'playUrl', `
     ${SEEK}
     ${RELOAD}
     ${PREV}
     const onMeta = ${META};
     return { seekAudio, reloadCurrent, playPrev: window.playPrev, onMeta, index: () => queueIndex };`);
-  const p = make(audio, rec, window, queue, index, queue[index], loadSource, (t) => calls.playTrack.push(t.id), () => {});
+  const p = make(audio, rec, window, queue, index, queue[index], loadSource, (t) => calls.playTrack.push(t.id), () => {}, playUrl);
   // The file's details are in: the element can be moved (resume on loadedmetadata)
   const metadata = () => { audio.readyState = 1; p.onMeta(); };
   return { ...p, audio, rec, calls, metadata };
@@ -148,4 +150,11 @@ test('after a reload the track still resumes where it was when nothing moved it'
   await p.reloadCurrent(true);
   p.metadata();
   assert.equal(p.audio.currentTime, 200);
+});
+
+test('a downloaded track is read again from its download, not from its new address', async () => {
+  const p = player({ at: 200, broken: true, interrupted: true, error: { code: 2 }, saved: { 2: 'https://x.test/2-downloaded.mp3' } });
+  await p.reloadCurrent(true);
+  assert.equal(p.audio.src, 'https://x.test/2-downloaded.mp3');
+  assert.equal(p.calls.reload, 1);
 });

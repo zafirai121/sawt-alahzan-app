@@ -1060,6 +1060,50 @@ async function startServer() {
     expect(errors.length === 0, 'no page errors (the copies not made yet answer 404)', errors);
   });
 
+  await test('T25', 'A download keeps playing from where it was saved after the library gives the track a new address (its MP3 made a smaller AAC copy); deleting it frees both addresses', async ({ browser, expect }) => {
+    const { page, mock } = await L.newPage(browser);
+    await L.boot(page, mock);
+    const OLD = 'https://media.test.local/7.wav';
+    const NEW = 'https://media.test.local/7.m4a';
+    const inCache = (urls) => page.evaluate(async (urls) => {
+      const cache = await caches.open('sawt-alahzan-audio-cache-v1');
+      return Promise.all(urls.map(async (u) => Boolean(await cache.match(u))));
+    }, urls);
+    // Downloaded from its page
+    await page.evaluate(() => window.openTrackDetail(7));
+    await L.until(() => page.evaluate(() => Boolean(document.getElementById('td-download-btn')?.offsetParent)));
+    await page.click('#td-download-btn');
+    await L.until(() => page.evaluate(() => Boolean(JSON.parse(localStorage.getItem('sawt_download_meta') || '{}')['7'])));
+    expect((await inCache([OLD]))[0], 'the download kept under the address it had', OLD);
+    // The site moves it (and another, not downloaded) to its copy; the app opened again
+    mock.db.audio_library.find((t) => t.id === 7).file_url = NEW;
+    mock.db.audio_library.find((t) => t.id === 1000).file_url = 'https://media.test.local/1000.m4a';
+    const pagesBefore = L.pageReqs(mock).length;
+    await page.reload();
+    await L.until(() => page.evaluate(() => document.querySelectorAll('#sections-container > *').length > 1));
+    await L.until(() => L.pageReqs(mock).length >= pagesBefore + 3, 10000);
+    await L.sleep(800);
+    const mark = mock.log.length;
+    await playTitle(page, 'قصيدة الصفحة الأخيرة');
+    await L.until(() => mock.log.slice(mark).some((e) => e.kind === 'media'));
+    const asked = () => mock.log.slice(mark).filter((e) => e.kind === 'media').map((e) => e.path);
+    expect(asked().includes('/7.wav') && !asked().includes('/7.m4a'), 'played from its download, not its new address', asked());
+    // A track not downloaded plays from its new address
+    const mark2 = mock.log.length;
+    await playTitle(page, 'قصيدة الصفحة الثانية');
+    await L.until(() => mock.log.slice(mark2).some((e) => e.kind === 'media'));
+    const asked2 = mock.log.slice(mark2).filter((e) => e.kind === 'media').map((e) => e.path);
+    expect(asked2.includes('/1000.m4a'), 'a track not downloaded: its new address', asked2);
+    // Deleted from its page: gone under both addresses, and from the details kept
+    await page.evaluate(() => window.openTrackDetail(7));
+    await L.until(() => page.evaluate(() => document.getElementById('td-download-btn')?.classList.contains('on')));
+    await page.click('#td-download-btn');
+    await L.until(() => page.evaluate(() => !JSON.parse(localStorage.getItem('sawt_download_meta') || '{}')['7']));
+    await L.sleep(300);
+    expect((await inCache([OLD, NEW])).every((x) => !x), 'deleted: nothing left in the cache under either address', await inCache([OLD, NEW]));
+    expect(realErrors(page).length === 0, 'no page errors', realErrors(page));
+  });
+
   if (server) server.kill();
   const failed = results.filter((r) => r.status !== 'passed');
   console.log(`

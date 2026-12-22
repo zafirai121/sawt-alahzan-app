@@ -14,6 +14,7 @@ import { countOf, listensCount, RECITERS, tracksCount } from './counts.js';
 import { MAX_ATTEMPTS, STALL_MS, reconnectDelay, shouldRetry } from './audio_recovery.js';
 import { curvedNav } from './curved_nav.js';
 import { SMALL_PX, afterSmallFailed, smallCover } from './cover_sizes.js';
+import { downloadUrls, playableUrl } from './offline_audio.js';
 import { BLOCKED_SAID, HOLD_MS, MACHINE_NOTE, MOST_POLLS, NONE_SAID, POLL_MS, TIMING_MORE, TIMING_SAID, activeLine, cardFor, readLyrics, requestLyrics, writtenText } from './synced_lyrics.js';
 
 // Sizes that follow a card's width (cqw: the occasion, radio and mix cards):
@@ -928,17 +929,24 @@ function downloadedTrack(id) {
 }
 const downloadedTracks = () => [...lib.downloads].map(downloadedTrack).filter(Boolean);
 
+// Where a track plays from: its download, under the address it was saved at, even
+// once the library gives it another (an MP3 made a smaller AAC copy); else the library's
+const inAudioCache = async (url) => Boolean(await (await caches.open(AUDIO_CACHE)).match(url));
+const playUrl = (track) => ('caches' in window ? playableUrl(track, lib.downloads, downloadMeta, inAudioCache) : Promise.resolve(track.audioUrl));
+
 // Still downloaded by an account on this device (or by its guest): the file stays for them
 const listedAnywhere = (id) => Object.keys(localStorage).some((k) => /^sawt_downloads(@|$)/.test(k)
   && store.get(k, []).map(String).includes(id));
 
 // The download's audio and covers removed from this device
 async function dropDownload(track) {
+  // Under the address it was saved at and the one it has now
+  const urls = downloadUrls(track, downloadMeta);
   delete downloadMeta[track.id];
   store.set(DOWNLOAD_META, downloadMeta);
   try {
     const cache = await caches.open(AUDIO_CACHE);
-    await Promise.all([track.audioUrl, ...coverUrls(track)].map((u) => cache.delete(u)));
+    await Promise.all([...urls, ...coverUrls(track)].map((u) => cache.delete(u)));
   } catch { /* ignore */ }
 }
 
@@ -6484,7 +6492,9 @@ async function playTrack(track, { autoplay = true, startAt = 0 } = {}) {
   countedListen = null;
   wantsToPlay = autoplay;
   resetRecovery();
-  await loadSource(track.audioUrl);
+  const url = await playUrl(track);
+  if (currentTrack !== track) return; // another track was chosen meanwhile
+  await loadSource(url);
   if (currentTrack !== track) return; // another track was chosen meanwhile
   if (startAt) audio.addEventListener('loadedmetadata', () => { if (currentTrack === track) audio.currentTime = startAt; }, { once: true });
   updateNowPlaying();
@@ -6683,7 +6693,9 @@ async function reloadCurrent(play) {
   clearRecoveryTimers();
   rec.broken = false;
   rec.resumeAt = rec.pos;
-  await loadSource(track.audioUrl);
+  const url = await playUrl(track);
+  if (currentTrack !== track) return; // another track was chosen meanwhile
+  await loadSource(url);
   if (currentTrack !== track) return; // another track was chosen meanwhile
   if (play) audio.play().catch((err) => { if (err.name !== 'AbortError') console.warn('play failed:', err); });
 }
