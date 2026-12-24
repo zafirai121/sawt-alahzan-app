@@ -8,7 +8,8 @@ import { readTags, readDuration, shrinkCover, fixTag, cleanText, shownTitle, gue
 import { COMMENTS_PAGE, MAX_COMMENT, SOME_LISTENER, cleanName, commentAvatar, commentBody, commentTime, mayBeListeners, readSocial, smallCount, socialError, uploadDate, uploaderName } from './social.js';
 import { LOGIN_GATE, TURNSTILE_SITE_KEY, TURNSTILE_TEST_KEY, gateAnswer, gateMessage } from './login.js';
 import { isStale, merged, retryDelay } from './refresh.js';
-import { loadSnapshot, mostListened, withAdded } from './library_snapshot.js';
+import { loadSnapshot, mostListened, rowsOf, withAdded } from './library_snapshot.js';
+import { inSlices, nextTask, workerReader } from './slices.js';
 import { clearAction, rememberAction, takeAction } from './pending_auth.js';
 import { countOf, listensCount, RECITERS, tracksCount } from './counts.js';
 import { MAX_ATTEMPTS, STALL_MS, reconnectDelay, shouldRetry } from './audio_recovery.js';
@@ -229,6 +230,7 @@ function mapTrack(row) {
     uploaderId: row.user_id || null, // the account that uploaded it (they may edit it)
     album: typeof row.album === 'string' ? row.album.trim() : '', // the release it is from, when known
     searchKey: undefined, // see searchKey()
+    titleKey: undefined, // see titleKey()
   };
   // undefined = not fetched yet; '' = the track has none
   if ('lyrics' in row) track.lyrics = typeof row.lyrics === 'string' ? row.lyrics.trim() : '';
@@ -301,10 +303,13 @@ let loadState = 'idle'; // loading → ready, or failed (retried when the connec
 // what the database adds: the tracks added since the file was made, the most
 // listened now, and the reciters when their file failed. Null when the files
 // can't be had: the database's pages are read instead.
+// The files read off the page's thread (slices.js, library_worker.js); here when no worker can be had
+const readInWorker = workerReader(() => new Worker(new URL('./library_worker.js', import.meta.url)), (f) => rowsOf(fetch, f));
+
 async function libraryFromFiles() {
   let snapshot;
   try {
-    snapshot = await loadSnapshot();
+    snapshot = await loadSnapshot({ read: readInWorker });
   } catch (err) {
     console.warn('Library files not read; reading the database:', err);
     return null;
@@ -320,7 +325,11 @@ async function libraryFromFiles() {
     console.warn('Library files too far behind; reading the database');
     return null;
   }
-  const tracks = withAdded(snapshot.rows.map(mapTrack), (added || []).map(mapTrack), merged);
+  // A slice of tracks at a time (with the form of each title the home's playlists
+  // look in): the page stays free to answer a tap meanwhile
+  const fileTracks = await inSlices(snapshot.rows, (row) => { const t = mapTrack(row); titleKey(t); return t; });
+  await nextTask();
+  const tracks = withAdded(fileTracks, (added || []).map(mapTrack), merged);
   return {
     tracks,
     popular: popular?.length ? popular.map(mapTrack) : mostListened(tracks),
@@ -338,8 +347,12 @@ async function loadData() {
     popularTracks = files.popular;
     reciterRows = files.reciterRows;
     missingPages = [];
-    libraryShown();
-    libraryRead();
+    // The whole library at once: drawn once as it is (shown then read, as the
+    // database's pages are, it drew the home twice and the open page twice)
+    fullyLoaded = true;
+    await libraryShown();
+    backfillDownloadMeta();
+    announceFollowedNew();
     return;
   }
   let first, popular, recRes;
@@ -367,17 +380,48 @@ async function loadData() {
 }
 
 // The first screen, once tracks have come (all of them from the files, or the database's first page)
-function libraryShown() {
+// What is on screen is drawn first, a task each (a tap is answered between):
+// the open page, then the home under it, a section at a time
+async function libraryShown() {
   loadState = 'ready';
   loadedAt = Date.now();
   dataVersion++;
   buildReciters(reciterRows);
-  renderHome();
   resolveDataReady();
   restoreLastTrack();
-  // Back online after the offline screen: redraw whatever page is open
-  if (currentTab !== 'home' || navStack.some((e) => e.type === 'page')) refreshOpenViews();
+  radioAfterLibrary();
+  // A page opened before the library came (a shared track's, a reciter's, the
+  // search), or back online after the offline screen: redrawn with it
+  if (currentTab !== 'home' || navStack.some((e) => e.type === 'page')) {
+    await nextTask();
+    redrawForLibrary();
+  }
+  await nextTask();
+  if (tabDrawnAt.home !== tabStamp()) renderHomeInSlices(); // unless drawn meanwhile (back to it)
   handleDeepLink();
+}
+
+// The open page or tab drawn again now the library is in; the search, while
+// they may be typing in it, only has its results painted again (drawn anew,
+// its field would lose the keyboard)
+function redrawForLibrary() {
+  const top = topPage();
+  const view = top && $(top.viewId);
+  const paint = view?._libraryPaint;
+  if (paint && paint.token === view._token) {
+    paint.fn();
+    top.drawn = pageStamp(top);
+  } else {
+    refreshOpenViews();
+  }
+}
+
+// Whether the library is still to come (a shared track's page opens before it:
+// openSharedTrack); not once it failed (offline), when what is shown says so itself
+const libraryComing = () => loadState === 'idle' || loadState === 'loading';
+// The library asked for now, when it was waiting (see openSharedTrack)
+function wantLibrary() {
+  if (loadState === 'idle') loadData();
 }
 
 // A page of the library, asked again when it fails: supabase-js retries only
@@ -527,6 +571,10 @@ function buildReciters(rows) {
 
 // Normalised "title reciter", worked out once per track rather than per keystroke
 const searchKey = (t) => (t.searchKey ??= normalize(`${t.title} ${t.reciterName}`));
+// The title alone normalised, once per track: the home's playlists look for
+// their words in it (worked out again for every word of every list, it held
+// the first screen for seconds on a phone)
+const titleKey = (t) => (t.titleKey ??= normalize(t.title));
 
 // A reciter's tracks (newest first), from an index built once per library load
 let byReciter = null;
@@ -1539,6 +1587,8 @@ function openPage(viewId, render, { library = false } = {}) {
   if (rewinding) { waiting.push(() => openPage(viewId, render, { library })); return; }
   // From the "اقرأ" part (a recording's reciter...): back to listening first
   if (readingDepth()) { closeReading(() => openPage(viewId, render, { library })); return; }
+  // A page from a shared track's (a reciter's, an album...): the library now
+  if (navStack.length) wantLibrary();
   const from = topPage();
   if (from) from.scrollTop = mainEl().scrollTop; else tabScroll = mainEl().scrollTop;
   const entry = { type: 'page', viewId, render, library };
@@ -1607,6 +1657,7 @@ window.addEventListener('popstate', () => {
       if (viewShows[prev.viewId] !== prev || prev.drawn !== pageStamp(prev)) drawPage(prev);
       showView(prev.viewId, prev.scrollTop || 0);
     } else {
+      wantLibrary(); // back from a shared track's page to the home: the library now
       if (tabDrawnAt[currentTab] !== tabStamp()) renderTab();
       showView(TABS[currentTab], tabScroll);
     }
@@ -1615,6 +1666,7 @@ window.addEventListener('popstate', () => {
 });
 
 function goTab(tab) {
+  wantLibrary();
   // Leave any open pages/overlays behind in one step
   navStack.filter((e) => e.type === 'overlay').forEach((e) => e.hide());
   if (navStack.length && !rewinding) {
@@ -1781,15 +1833,45 @@ function showLoading() {
 }
 
 function renderHome() {
+  const draw = homeDrawing();
+  if (draw) draw.order.forEach(draw.add);
+}
+
+// The home drawn a section per task, as it is once the library has come: a
+// tap (play, pause) is answered between sections rather than after all of
+// them. A drawing begun after it (renderHome) stops it
+const SLICE_MS = 12;
+async function renderHomeInSlices() {
+  const draw = homeDrawing();
+  if (!draw) return;
+  for (const key of draw.order) {
+    // The theme playlists are the longest to work out: a few themes per task
+    if (key === 'playlists') {
+      while (!madePlaylists(SLICE_MS)) {
+        await nextTask();
+        if (draw.stale()) return;
+      }
+    }
+    draw.add(key);
+    await nextTask();
+    if (draw.stale()) return;
+  }
+}
+
+// The home's sections, to be added in order: { order, add(key), stale() };
+// null when there is nothing to draw, or the chosen category's home was drawn
+let homeDrawings = 0;
+function homeDrawing() {
   const container = $('sections-container');
-  if (!allTracks.length) return;
+  if (!allTracks.length) return null;
+  const drawing = ++homeDrawings;
   container.innerHTML = '';
   tabDrawnAt.home = tabStamp();
   renderHomeBar();
 
   // A category chosen in the top bar: its own home
   const chosen = CATEGORIES.find((c) => c.id === homeFilter);
-  if (chosen) { renderCategoryHome(container, chosen); return; }
+  if (chosen) { renderCategoryHome(container, chosen); return null; }
 
   const recent = historyTracks();
   const liked = likedTracks();
@@ -1900,10 +1982,14 @@ function renderHome() {
   const order = returning
     ? ['quick', 'newest', 'occasion', 'mine', 'friday', 'mixes', 'playlists', 'recents', 'followed', 'radios', 'albums', 'return', 'likes', 'similar', 'popular', 'short', 'more', 'reciters', 'daily', 'feedback']
     : ['quick', 'newest', 'occasion', 'mine', 'friday', 'playlists', 'reciters', 'popular', 'albums', 'radios', 'short', 'daily', 'more', 'feedback'];
-  order.forEach((key) => {
-    const el = sections[key]();
-    if (el) { el.dataset.home = key; container.appendChild(el); }
-  });
+  return {
+    order,
+    stale: () => drawing !== homeDrawings,
+    add: (key) => {
+      const el = sections[key]();
+      if (el) { el.dataset.home = key; container.appendChild(el); }
+    },
+  };
 }
 
 // ═══ The home screen's last card: what the listeners think of the app ═══
@@ -2320,15 +2406,22 @@ function currentOccasion(now = Date.now()) {
   return null;
 }
 
-// A word in a title, as a whole word: also with و ف ب ك ل يا before it, and
-// "للحسين" for "الحسين"
+// Any of [words] in a title, as a whole word: also with و ف ب ك ل يا before
+// it, and "للحسين" for "الحسين". One pattern for all of a list's words: a
+// title is read once, not once for each word
 const reEscape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-function wordPattern(word) {
-  const w = normalize(word);
-  const forms = [reEscape(w)];
-  if (w.startsWith('ال') && w.length > 3) forms.push(reEscape(`ل${w.slice(2)}`));
+function wordsPattern(words) {
+  const forms = [];
+  for (const word of words) {
+    const w = normalize(word);
+    forms.push(reEscape(w));
+    if (w.startsWith('ال') && w.length > 3) forms.push(reEscape(`ل${w.slice(2)}`));
+  }
   return new RegExp(`(?:^|[\\s\\p{P}])(?:و|ف|ب|ك|ل|يا)?(?:${forms.join('|')})(?=$|[\\s\\p{P}])`, 'u');
 }
+// The values of [cats] (category objects) as one set, and those of every category
+const categoryValues = (cats) => new Set(cats.flatMap((c) => c.values));
+const ANY_CATEGORY = categoryValues(CATEGORIES);
 
 // ─── The home screen's playlists and albums (the phone app's rules) ───
 // Playlists the app makes, a theme each (an occasion, a figure, a kind of
@@ -2356,25 +2449,32 @@ const THEMES = [
   ['الأكثر استماعاً'],
 ];
 const ROW = 15;
-const collectionsCache = { key: '', lists: null, albums: null };
+const collectionsCache = { key: '', lists: null, albums: null, making: null };
 const collectionsKey = () => `${allTracks.length}:${lib.hidden.size}`;
 
-// The first fifteen themes with eight tracks at least; each up to fifty, the most listened first
-function madePlaylists() {
-  if (collectionsCache.key !== collectionsKey()) Object.assign(collectionsCache, { key: collectionsKey(), lists: null, albums: null });
+// The first fifteen themes with eight tracks at least; each up to fifty, the most listened first.
+// [budget] (ms): null when that time is up first; asked again, it goes on where it was
+// (the home drawn in slices: renderHomeInSlices); at least one theme per call
+function madePlaylists(budget = Infinity) {
+  if (collectionsCache.key !== collectionsKey()) Object.assign(collectionsCache, { key: collectionsKey(), lists: null, albums: null, making: null });
   if (collectionsCache.lists) return collectionsCache.lists;
+  const until = performance.now() + budget;
+  const making = (collectionsCache.making ??= { at: 0, lists: [] });
   const shown = visible(allTracks);
-  const lists = [];
-  for (const [title, catIds = [], words = []] of THEMES) {
-    if (lists.length >= ROW) break;
+  const more = () => making.at < THEMES.length && making.lists.length < ROW;
+  while (more()) {
+    const [title, catIds = [], words = []] = THEMES[making.at++];
     const cats = catIds.map((id) => CATEGORIES.find((c) => c.id === id)).filter(Boolean);
-    const inCats = (t) => !cats.length || cats.some((c) => c.values.includes(t.category));
-    const patterns = words.map(wordPattern);
-    const list = (words.length ? shown.filter((t) => (inCats(t) || !categoryOf(t)) && patterns.some((p) => p.test(normalize(t.title)))) : shown.filter(inCats))
+    const values = categoryValues(cats);
+    const inCats = (t) => !cats.length || values.has(t.category);
+    const pattern = words.length ? wordsPattern(words) : null;
+    const list = (pattern ? shown.filter((t) => (inCats(t) || !ANY_CATEGORY.has(t.category)) && pattern.test(titleKey(t))) : shown.filter(inCats))
       .sort((a, b) => b.listens - a.listens).slice(0, 50);
-    if (list.length >= 8) lists.push({ title, tracks: list });
+    if (list.length >= 8) making.lists.push({ title, tracks: list });
+    if (more() && performance.now() > until) return null;
   }
-  return (collectionsCache.lists = lists);
+  collectionsCache.making = null;
+  return (collectionsCache.lists = making.lists);
 }
 
 // A reciter's real albums (the release their tracks are from), the fullest first:
@@ -2410,7 +2510,7 @@ function realAlbums(reciter) {
 // one kind (six tracks at least) of the tracks in no real album; the reciters they love first, then the most
 // listened; one per reciter before a second of anyone's
 function albumsFor(preferred) {
-  if (collectionsCache.key !== collectionsKey()) Object.assign(collectionsCache, { key: collectionsKey(), lists: null, albums: null });
+  if (collectionsCache.key !== collectionsKey()) Object.assign(collectionsCache, { key: collectionsKey(), lists: null, albums: null, making: null });
   if (!collectionsCache.albums) {
     const groups = new Map();
     for (const t of visible(allTracks)) {
@@ -2517,10 +2617,11 @@ function openAlbum(album) {
 // most listened first; then the rest of those categories, in a new order every day
 function tracksFor(categoryIds, words, n) {
   const cats = categoryIds.map((id) => CATEGORIES.find((c) => c.id === id)).filter(Boolean);
-  const inCats = (t) => cats.some((c) => c.values.includes(t.category));
-  const patterns = words.map(wordPattern);
+  const values = categoryValues(cats);
+  const inCats = (t) => values.has(t.category);
+  const pattern = words.length ? wordsPattern(words) : null;
   const shown = visible(allTracks);
-  const matched = shown.filter((t) => (inCats(t) || !categoryOf(t)) && patterns.some((p) => p.test(normalize(t.title))))
+  const matched = (pattern ? shown.filter((t) => (inCats(t) || !ANY_CATEGORY.has(t.category)) && pattern.test(titleKey(t))) : [])
     .sort((a, b) => b.listens - a.listens);
   const rest = seededShuffle(shown.filter(inCats).sort((a, b) => b.listens - a.listens).slice(0, 150), todaySeed());
   return uniqueById([...matched.slice(0, n), ...rest]).slice(0, n);
@@ -3468,6 +3569,20 @@ window.openArtistDetail = (name) => openPage('page-view', () => renderReciterPag
 // Each drawing of the page view: a colour worked out for an earlier one is dropped
 const newPageToken = (view) => (view._token = (view._token || 0) + 1);
 
+// The circle turning while the library comes, in the gold gradient: its own
+// gradient each time (one elsewhere may be in a hidden part, and then not drawn)
+let goldSpinners = 0;
+function goldSpinner() {
+  const id = `lib-gold-${++goldSpinners}`;
+  return `<svg class="lib-spin" viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1">`
+    + '<stop offset="0" stop-color="#F6E073"/><stop offset="0.3" stop-color="#C28F1A"/><stop offset="0.55" stop-color="#F9E37A"/><stop offset="0.78" stop-color="#B78C1A"/><stop offset="1" stop-color="#F0D96C"/>'
+    + `</linearGradient></defs><path d="M21 12a9 9 0 1 1-6.219-8.56" fill="none" stroke="url(#${id})" stroke-width="2.5" stroke-linecap="round"/></svg>`;
+}
+// A page that needs the library, opened before it has come: its title, and that it is coming
+const libraryLoading = (title) => `
+  <div class="sp-head"><button class="icon-btn" onclick="history.back()" aria-label="رجوع">${icon('back')}</button><h1 class="lib-loading-title">${esc(title)}</h1></div>
+  <div class="empty-state lib-loading">${goldSpinner()}<span>جارٍ تحميل المكتبة…</span></div>`;
+
 function renderReciterPage(name) {
   const view = $('page-view');
   const token = newPageToken(view);
@@ -3486,6 +3601,8 @@ function renderReciterPage(name) {
     .filter((n) => n !== UNKNOWN_RECITER && n !== name).map((n) => reciterByName.get(n)).filter(Boolean)
     .sort((a, b) => b.hasPhoto - a.hasPhoto).slice(0, 10) : [];
 
+  // Opened from a shared track's page before the library has come: drawn again with it
+  if (libraryComing()) { viewScroll['page-view'] = null; view.innerHTML = libraryLoading(name); return; }
   view.innerHTML = `
     <div class="rc-hero">
       <div class="rc-photo"><img src="${esc(thumb(photo, 640))}" alt="" /></div>
@@ -4315,8 +4432,9 @@ function renderTrackDetail(track) {
   const playBtn = $('td-play-btn');
   playBtn.dataset.trackId = track.id;
   playBtn.onclick = () => {
-    if (currentTrack?.id === track.id) togglePlay();
-    else playFromList(radioOf(track, 50), 0); // the track, then its radio
+    if (currentTrack?.id === track.id) { togglePlay(); return; }
+    if (libraryComing()) radioWaiting = track.id; // its radio once the library is in
+    playFromList(radioOf(track, 50), 0); // the track, then its radio
   };
   paintPlayButtons();
 
@@ -4331,7 +4449,9 @@ function renderTrackDetail(track) {
   refreshLikeButtons();
 
   const similar = visible(similarTo(track, 12)).slice(0, 6);
-  renderTrackList($('td-similar-list'), similar);
+  // A shared track's page before the library: what is like it comes with it
+  if (!libraryComing()) renderTrackList($('td-similar-list'), similar);
+  else $('td-similar-list').innerHTML = `<div class="empty-state lib-loading">${goldSpinner()}<span>جارٍ تحميل المقاطع المشابهة…</span></div>`;
   // The previews: this track, then the similar ones
   $('td-thumb-img').src = thumb(track.coverImage, 64);
   $('td-thumb').onclick = (e) => { e.stopPropagation(); openPreviews({ title: track.title, ids: [track.id, ...similar.map((t) => t.id)] }); };
@@ -4370,7 +4490,7 @@ function renderSearchHome() {
     card.className = 'genre-card';
     card.style.backgroundColor = cat.color;
     card.innerHTML = `
-      <div class="genre-card-title">${esc(cat.title)}<div class="genre-card-count">${tracksCount(inCat.length)}</div></div>
+      <div class="genre-card-title">${esc(cat.title)}<div class="genre-card-count">${libraryComing() ? '' : tracksCount(inCat.length)}</div></div>
       <img src="${esc(inCat[0] ? thumb(inCat[0].coverImage, 65) : FALLBACK_COVER)}" class="genre-card-img" alt="" loading="lazy" />`;
     grid.appendChild(clickable(card, () => openCategoryDetail(cat)));
   });
@@ -4418,7 +4538,7 @@ window.openSearchPage = (query = '', show = false) => {
 
 function renderSearchPage() {
   const view = $('page-view');
-  newPageToken(view);
+  const token = newPageToken(view);
   viewScroll['page-view'] = null;
   view.innerHTML = `
     <div class="sp-head">
@@ -4524,6 +4644,14 @@ function renderSearchPage() {
       body.replaceChildren(head, ...rows, clearAll);
       return;
     }
+    // Before the library has come (from a shared track's page): the results once it is in
+    if (libraryComing()) {
+      const wait = empty('جارٍ تحميل المكتبة، تظهر النتائج بعد لحظات…');
+      wait.classList.add('lib-loading');
+      wait.insertAdjacentHTML('afterbegin', goldSpinner());
+      body.replaceChildren(wait);
+      return;
+    }
     const f = find(q);
     if (f.empty) { body.replaceChildren(empty(fullyLoaded ? `لم يتم العثور على نتائج لـ «${q}»` : 'لم يتم العثور على نتائج، ما زالت المكتبة تُحمَّل')); return; }
     // Typing: words to search for, and the best matches straight away
@@ -4564,6 +4692,8 @@ function renderSearchPage() {
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && input.value.trim()) search(input.value); });
   clear.onclick = () => { searchUi.query = ''; searchUi.shownFor = null; input.value = ''; paint(); input.focus(); };
   paint();
+  // The library come while this is open: the results painted, the field (and the keyboard) kept
+  view._libraryPaint = { token, fn: paint };
   if (searchUi.shownFor === null) setTimeout(() => { if (input.isConnected) input.focus(); }, 60);
 }
 
@@ -6552,6 +6682,9 @@ const togglePlay = window.togglePlay;
 // Next track: from the queue; at its end repeat-all wraps, autoplay continues
 // with similar tracks, otherwise playback stops. Returns whether a track started.
 window.playNext = (fromEnded = false) => {
+  // At the queue's end before the library has come (a shared track's page):
+  // the track's radio comes with it, and the next track then
+  if (libraryComing() && queueIndex >= queue.length - 1 && repeatMode !== 'all') { nextOnceLibrary(fromEnded); return false; }
   // Reached by itself, a hidden track is passed over (one picked by hand still plays)
   for (let tries = 0; tries <= queue.length; tries++) {
     if (!advanceQueue(fromEnded)) return false;
@@ -6560,6 +6693,36 @@ window.playNext = (fromEnded = false) => {
   playTrack(queue[queueIndex]);
   return true;
 };
+
+// "Next" (or a track's end) before the library has come: said, then done once it is in,
+// when nothing else has been played meanwhile (pressed again, it still waits once)
+let nextWaiting = false;
+function nextOnceLibrary(fromEnded) {
+  if (!fromEnded) toast('جارٍ تحميل المكتبة…');
+  wantLibrary();
+  if (nextWaiting) return;
+  nextWaiting = true;
+  const from = currentTrack?.id;
+  dataReady.then(() => {
+    nextWaiting = false;
+    if (!currentTrack || currentTrack.id !== from || (fromEnded && !audio.ended)) return;
+    playNext(fromEnded);
+  });
+}
+
+// A track's radio asked for before the library came (its page's play button on
+// a shared link): the track alone could be played; its radio now, after it
+let radioWaiting = null; // the track's id
+function radioAfterLibrary() {
+  const id = radioWaiting;
+  radioWaiting = null;
+  if (!id || currentTrack?.id !== id || queue.length !== 1) return;
+  const radio = radioOf(trackById.get(id) || currentTrack, 50);
+  queueOriginal = radio.slice();
+  queue = isShuffle ? [radio[0], ...shuffled(radio.slice(1))] : radio;
+  queueIndex = 0;
+  updateQueueUI();
+}
 
 // One step on in the queue (see playNext); false when there is nowhere to go
 function advanceQueue(fromEnded) {
@@ -8307,13 +8470,23 @@ function showUpdatePrompt(release) {
 
 // ═══ Links into the app ══════════════════════════════════════════════════════
 // ?track=<id> | ?reciter=<id> | ?q=<search> (the website forwards phones here)
+// The link the app was opened with (?track=, ?reciter=, ?q=), until it is followed
+const linkOf = (p) => {
+  const link = { trackId: p.get('track'), reciterId: p.get('reciter'), q: p.get('q') };
+  return link.trackId || link.reciterId || link.q ? link : null;
+};
+let deepLink = linkOf(new URLSearchParams(location.search));
+function takeDeepLink() {
+  const link = deepLink;
+  deepLink = null;
+  if (link && location.search) history.replaceState(null, '', location.pathname); // don't reopen on refresh
+  return link;
+}
+
 function handleDeepLink() {
-  const params = new URLSearchParams(location.search);
-  const trackId = params.get('track');
-  const reciterId = params.get('reciter');
-  const q = params.get('q');
-  if (!trackId && !reciterId && !q) return;
-  history.replaceState(null, '', location.pathname); // don't reopen on refresh
+  const link = takeDeepLink();
+  if (!link) return;
+  const { trackId, reciterId, q } = link;
   if (trackId) {
     const track = trackById.get(trackId);
     if (track) openTrackDetail(track);
@@ -8327,6 +8500,47 @@ function handleDeepLink() {
   } else if (q) {
     openSearchPage(q, true);
   }
+}
+
+// A shared track (?track=…: the links the site and the share button give):
+// its page at once from its own row, rather than after the whole library
+// (15,000 tracks, then the home drawn: seconds on a phone). The library comes
+// after (libraryWhenFree); what needs it meanwhile says it is coming
+async function openSharedTrack() {
+  const link = takeDeepLink();
+  showLoading(); // the home under the page, until the library comes
+  let row;
+  try {
+    const { data, error } = await supabase.from('audio_library').select(TRACK_COLUMNS).eq('id', link.trackId).maybeSingle();
+    if (error) throw error;
+    row = data;
+  } catch (err) {
+    // Not had on its own (the connection, the server): with the library, as before
+    console.warn('The shared track could not be read on its own:', err);
+    deepLink = link;
+    if (loadState === 'ready') handleDeepLink(); else loadData();
+    return;
+  }
+  if (!row) { toast('هذا المقطع غير موجود، ربما حُذف'); loadData(); return; }
+  openTrackDetail(mapTrack(row));
+  libraryWhenFree();
+}
+
+// The library for a shared track's page: once its sound has begun (the
+// library's file would otherwise share the connection with the track's first
+// seconds), or after a few seconds without play; sooner when something needs
+// it (another page, a tab, the next track: wantLibrary)
+const LIBRARY_AFTER_MS = 3000;
+const LIBRARY_AT_MOST_MS = 12000;
+function libraryWhenFree() {
+  const since = Date.now();
+  const check = () => {
+    if (loadState !== 'idle') return;
+    const starting = currentTrack && !audio.paused && audio.readyState < 3; // play pressed, the sound not begun
+    if (starting && Date.now() - since < LIBRARY_AT_MOST_MS) { setTimeout(check, 500); return; }
+    loadData();
+  };
+  setTimeout(check, LIBRARY_AFTER_MS);
 }
 
 // ═══ Keyboard ════════════════════════════════════════════════════════════════
@@ -8387,7 +8601,9 @@ startIcons();
 setupRead({ openOverlay, dropOverlays, closeReading: () => closeReading(), toast, playFromList, tracks: () => allTracks, esc, store });
 paintAutoplay();
 initAuth();
-loadData();
+// Sound begun: the library may come now (see libraryWhenFree)
+audio.addEventListener('playing', wantLibrary);
+if (deepLink?.trackId) openSharedTrack(); else loadData();
 autoCheckUpdate();
 countOpening();
 // The Android app's button: on Android phones only (an iPhone or a computer can't install it)

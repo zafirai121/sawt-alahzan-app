@@ -1069,8 +1069,9 @@ async function startServer() {
       const cache = await caches.open('sawt-alahzan-audio-cache-v1');
       return Promise.all(urls.map(async (u) => Boolean(await cache.match(u))));
     }, urls);
-    // Downloaded from its page
-    await page.evaluate(() => window.openTrackDetail(7));
+    // Downloaded from its page (track 7 is on the library's last page: once all three are in)
+    await L.until(() => L.pageReqs(mock).length >= 3);
+    await L.until(() => page.evaluate(() => { window.openTrackDetail(7); return document.getElementById('track-detail-view').style.display === 'block'; }));
     await L.until(() => page.evaluate(() => Boolean(document.getElementById('td-download-btn')?.offsetParent)));
     await page.click('#td-download-btn');
     await L.until(() => page.evaluate(() => Boolean(JSON.parse(localStorage.getItem('sawt_download_meta') || '{}')['7'])));
@@ -1102,6 +1103,144 @@ async function startServer() {
     await L.sleep(300);
     expect((await inCache([OLD, NEW])).every((x) => !x), 'deleted: nothing left in the cache under either address', await inCache([OLD, NEW]));
     expect(realErrors(page).length === 0, 'no page errors', realErrors(page));
+  });
+
+  await test('T26', 'A shared track opens at once from its own row, before the library: it plays; next, previous, its reciter and the search say the library is coming, then work; the library comes after its sound begins, or a few seconds without play; a second visit under the service worker the same', async ({ browser, expect }) => {
+    const shownTrack = (page) => page.evaluate(() => document.getElementById('track-detail-view').style.display === 'block' && document.getElementById('td-title').textContent);
+    const back = async (page) => { await page.evaluate(() => history.back()); await L.sleep(250); };
+    {
+      // The library held back (a slow connection) until the test lets it come
+      let release;
+      const gate = new Promise((resolve) => { release = resolve; });
+      const { page, mock } = await L.newPage(browser, { libraryFiles: true, hooks: { files: () => gate } });
+      const t0 = Date.now();
+      await page.goto(L.APP + '?track=1000');
+      await page.locator('#td-play-btn').waitFor({ state: 'visible', timeout: 5000 });
+      const shownMs = Date.now() - t0;
+      expect(String(await shownTrack(page)).includes('قصيدة الصفحة الثانية'), 'the shared track\'s page, before the library', { shownMs });
+      const own = mock.log.filter((e) => e.path === '/rest/v1/audio_library' && /select=id%2Ctitle/.test(e.query || '') && /id=eq\.1000/.test(e.query || ''));
+      expect(own.length === 1 && own[0].method === 'GET', 'its own row, read once (a GET)', own.map((e) => `${e.method} ${e.query}`));
+      expect(!mock.log.some((e) => e.kind === 'files'), 'the library not asked for yet: the track first', mock.log.filter((e) => e.kind === 'files').map((e) => e.path));
+      expect(await page.evaluate(() => location.search === ''), 'the link taken from the address (a refresh does not open it again)');
+      expect(await page.evaluate(() => document.getElementById('td-similar-list').textContent.includes('جارٍ تحميل')), 'what is like it: coming');
+
+      // Played before the library: the track alone, and its sound asks for the library
+      await page.click('#td-play-btn');
+      await L.until(() => page.evaluate(() => document.body.classList.contains('np-playing')));
+      expect(await page.evaluate(() => document.body.classList.contains('np-playing')), 'it plays before the library');
+      expect((await L.miniPlayer(page)).title.includes('قصيدة الصفحة الثانية'), 'the shared track in the player');
+      await L.until(() => mock.log.some((e) => e.kind === 'files'), 4000);
+      expect(mock.log.some((e) => e.kind === 'files'), 'its sound begun: the library asked for');
+
+      // Next before the library: said, nothing else changes; previous: back to its start
+      await page.evaluate(() => window.playNext());
+      await L.sleep(150);
+      const said = await page.textContent('#toast');
+      expect(said.includes('جارٍ تحميل المكتبة'), 'next: the library is coming', said);
+      await page.evaluate(() => window.playNext()); // pressed twice: still one step once it comes
+      await page.evaluate(() => window.playPrev());
+      await L.sleep(150);
+      expect((await L.miniPlayer(page)).title.includes('قصيدة الصفحة الثانية'), 'still the shared track');
+
+      // Its reciter's page before the library: their name, and that it is coming
+      await page.click('#td-artist-row');
+      await L.until(() => page.evaluate(() => document.getElementById('page-view').textContent.includes('جارٍ تحميل المكتبة')));
+      const rc = await page.evaluate(() => document.getElementById('page-view').innerText);
+      expect(rc.includes('رادود 1') && rc.includes('جارٍ تحميل المكتبة'), 'the reciter\'s page: their name, the library coming', rc.slice(0, 80));
+      await back(page);
+
+      // The search before the library: coming, not "nothing found"
+      await page.evaluate(() => window.openSearchPage('الصفحة الأخيرة', true));
+      await L.until(() => page.evaluate(() => (document.querySelector('#page-view .sp-body')?.textContent || '').includes('جارٍ تحميل المكتبة')));
+      const waiting = await page.evaluate(() => document.querySelector('#page-view .sp-body').textContent);
+      expect(waiting.includes('جارٍ تحميل المكتبة') && !waiting.includes('لم يتم العثور'), 'the search: the library coming', waiting);
+      await page.evaluate(() => { document.querySelector('#page-view .sp-input').dataset.mark = 'kept'; });
+
+      // The library comes
+      release();
+      await L.until(() => page.evaluate(() => (document.querySelector('#page-view .sp-body')?.textContent || '').includes('قصيدة الصفحة الأخيرة')), 10000);
+      expect(await page.evaluate(() => document.querySelector('#page-view .sp-body').textContent.includes('قصيدة الصفحة الأخيرة')), 'the results painted once it is in');
+      expect(await page.evaluate(() => document.querySelector('#page-view .sp-input')?.dataset.mark === 'kept'), 'the same field (the keyboard not lost)');
+      // The "next" asked for meanwhile, done once: the track's radio, its next track
+      await L.until(async () => !(await L.miniPlayer(page)).title.includes('قصيدة الصفحة الثانية'), 6000);
+      const after = (await L.miniPlayer(page)).title;
+      expect(after && !after.includes('قصيدة الصفحة الثانية'), 'next, once the library came: the radio\'s next track', after);
+      await L.sleep(600);
+      expect((await L.miniPlayer(page)).title === after, 'one step only (pressed twice before)', { after, now: (await L.miniPlayer(page)).title });
+
+      // Back to the track's page: what is like it, now; then the home, drawn behind it
+      await back(page);
+      await L.until(() => page.evaluate(() => document.querySelectorAll('#td-similar-list .track-item').length > 0));
+      expect(await page.evaluate(() => document.querySelectorAll('#td-similar-list .track-item').length > 0), 'the track\'s page: what is like it');
+      await back(page);
+      await L.until(() => page.evaluate(() => document.querySelectorAll('#sections-container > *').length > 1));
+      expect(await page.evaluate(() => document.querySelectorAll('#sections-container > *').length > 1), 'the home, drawn');
+      expect(realErrors(page).length === 0, 'no page errors', realErrors(page));
+    }
+    {
+      // Not played: the library comes after a few seconds by itself; the home is drawn behind the page; one page only
+      const { page, mock } = await L.newPage(browser, { libraryFiles: true });
+      await page.goto(L.APP + '?track=1000');
+      await page.locator('#td-play-btn').waitFor({ state: 'visible', timeout: 5000 });
+      const shownAt = Date.now();
+      await L.until(() => mock.log.some((e) => e.kind === 'files'), 8000);
+      const first = mock.log.find((e) => e.kind === 'files');
+      expect(first && first.t - shownAt >= 2000, 'without play: the library a few seconds after the page', first && first.t - shownAt);
+      await L.until(() => page.evaluate(() => document.querySelectorAll('#td-similar-list .track-item').length > 0));
+      expect(String(await shownTrack(page)).includes('قصيدة الصفحة الثانية'), 'the track\'s page stays, now with what is like it');
+      await L.until(() => page.evaluate(() => document.querySelectorAll('#sections-container > *').length > 1));
+      expect(await page.evaluate(() => document.querySelectorAll('#sections-container > *').length > 1), 'the home drawn behind it');
+      expect(!(await L.miniPlayer(page)).title.includes('قصيدة الصفحة الثانية'), 'nothing played by itself');
+      await back(page);
+      expect(!(await shownTrack(page)), 'one back: the home (the page opened once)');
+      expect(realErrors(page).length === 0, 'no page errors', realErrors(page));
+    }
+    {
+      // A track that is no more: said, and the home as usual
+      const { page } = await L.newPage(browser, { libraryFiles: true });
+      await page.goto(L.APP + '?track=99999');
+      await L.until(() => page.evaluate(() => document.getElementById('toast').textContent.includes('غير موجود')), 5000);
+      expect((await page.textContent('#toast')).includes('غير موجود'), 'gone: said');
+      await L.until(() => page.evaluate(() => document.querySelectorAll('#sections-container > *').length > 1));
+      expect(await page.evaluate(() => document.querySelectorAll('#sections-container > *').length > 1), 'the home as usual');
+      expect(realErrors(page).length === 0, 'no page errors', realErrors(page));
+    }
+    {
+      // Its own row not had (the server failing): with the library, as before
+      const hooks = { any: (e) => (e.method === 'GET' && e.path === '/rest/v1/audio_library' && /id=eq\.1000/.test(e.query) ? { status: 500, body: { message: 'down' } } : undefined) };
+      const { page } = await L.newPage(browser, { libraryFiles: true, hooks });
+      await page.goto(L.APP + '?track=1000');
+      await L.until(async () => String(await shownTrack(page)).includes('قصيدة الصفحة الثانية'), 8000);
+      expect(String(await shownTrack(page)).includes('قصيدة الصفحة الثانية'), 'its row failing: opened from the library');
+      expect(realErrors(page).filter((x) => !/500|shared track/.test(x)).length === 0, 'no other page errors', realErrors(page));
+    }
+    {
+      // A second visit under the service worker (the installed app), by a shared link; then offline
+      const { page, mock, ctx } = await L.newPage(browser, { libraryFiles: true, serviceWorkers: 'allow' });
+      await L.boot(page, mock);
+      await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+      await page.reload();
+      await L.until(() => page.evaluate(() => !!navigator.serviceWorker.controller), 8000);
+      await page.goto(L.APP + '?track=1000');
+      await page.locator('#td-play-btn').waitFor({ state: 'visible', timeout: 8000 });
+      expect(await page.evaluate(() => !!navigator.serviceWorker.controller), 'the second visit under the service worker');
+      await page.click('#td-play-btn');
+      await L.until(() => page.evaluate(() => document.body.classList.contains('np-playing')));
+      expect(await page.evaluate(() => document.body.classList.contains('np-playing')), 'it plays');
+      await L.until(() => page.evaluate(() => document.querySelectorAll('#td-similar-list .track-item').length > 0), 10000);
+      expect(await page.evaluate(() => document.querySelectorAll('#td-similar-list .track-item').length > 0), 'the library in, read in its worker');
+      const kept = await page.evaluate(async () => (await (await caches.open('sawt-alahzan-app-v6')).keys()).map((r) => new URL(r.url).pathname));
+      expect(kept.some((p) => /\/assets\/library_worker-[\w-]{8}\.js$/.test(p)), 'the worker\'s file kept by the service worker, as the app\'s other files', kept.filter((p) => /assets/.test(p)));
+      const before = page.errors.length;
+      await ctx.setOffline(true);
+      await page.goto(L.APP + '?track=1000').catch(() => {});
+      await L.until(() => page.evaluate(() => Boolean(document.querySelector('.offline-banner') || document.getElementById('td-play-btn')?.offsetParent)), 10000);
+      const shown = await page.evaluate(() => (document.querySelector('.offline-banner') ? 'offline screen' : document.getElementById('td-play-btn')?.offsetParent ? 'track page' : 'nothing'));
+      expect(shown !== 'nothing', 'offline: the app from its copy (the offline screen or the page)', shown);
+      const thrown = page.errors.slice(before).filter((x) => !x.startsWith('console:'));
+      expect(thrown.length === 0, 'offline: nothing thrown', thrown);
+      await ctx.setOffline(false);
+    }
   });
 
   if (server) server.kill();

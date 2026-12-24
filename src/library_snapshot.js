@@ -65,8 +65,12 @@ async function timed(fetcher, url, init, ms) {
   }
 }
 
-/** A file's rows, once its bytes match its SHA-256 and their number its count. */
-async function rowsOf(fetcher, f) {
+/**
+ * A file's rows, once its bytes match its SHA-256 and their number its count.
+ * The page has it done in a worker (library_worker.js), off its own thread:
+ * reading 10 MB, checking and parsing them held it for most of a second.
+ */
+export async function rowsOf(fetcher, f) {
   const bytes = await timed(fetcher, f.url, {}, FILE_TIMEOUT_MS);
   if ((await sha256Hex(bytes)) !== f.sha256) throw new Error(`${f.url} differs from its SHA-256`);
   const rows = JSON.parse(new TextDecoder().decode(bytes));
@@ -78,14 +82,16 @@ async function rowsOf(fetcher, f) {
  * { rows, reciters, maxId } from the files: the tracks' rows newest first, as
  * the database gives them; reciters null when their file failed (the caller
  * reads them from the database). Throws when the tracks can't be had.
+ * [read]: a file → its rows (rowsOf here unless given; the page passes one
+ * that reads them in a worker, so a 10 MB file holds nothing up).
  */
-export async function loadSnapshot({ fetcher = fetch, now = Date.now() } = {}) {
+export async function loadSnapshot({ fetcher = fetch, now = Date.now(), read = (f) => rowsOf(fetcher, f) } = {}) {
   const bytes = await timed(fetcher, pointerUrl(now), { cache: 'no-store' }, POINTER_TIMEOUT_MS);
   const pointer = readPointer(JSON.parse(new TextDecoder().decode(bytes)), now);
   if (!pointer) throw new Error('library pointer not trusted');
   const [rows, reciters] = await Promise.all([
-    rowsOf(fetcher, pointer.tracks),
-    rowsOf(fetcher, pointer.reciters).catch(() => null),
+    read(pointer.tracks),
+    read(pointer.reciters).catch(() => null),
   ]);
   return { rows, reciters, maxId: pointer.maxId };
 }

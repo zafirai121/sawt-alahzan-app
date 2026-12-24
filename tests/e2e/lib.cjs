@@ -15,7 +15,7 @@ async function launch() {
 // A fresh browser profile with the mock in front of every outside host
 async function newPage(browser, opts = {}) {
   const mock = createMock(opts);
-  const ctx = await browser.newContext({ viewport: { width: 390, height: 800 }, serviceWorkers: 'block', locale: 'ar' });
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 800 }, serviceWorkers: opts.serviceWorkers || 'block', locale: 'ar' });
   await ctx.route((url) => !url.href.startsWith('http://localhost:4173/'), mock.handle);
   if (opts.skipAuthPrompt !== false) await ctx.addInitScript(() => { try { if (!localStorage.getItem('sawt_auth_skipped')) localStorage.setItem('sawt_auth_skipped', 'true'); } catch { /* about:blank */ } });
   const page = await ctx.newPage();
