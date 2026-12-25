@@ -1882,8 +1882,11 @@ function renderHome() {
 const LISTENING_SECTIONS = ['quick', 'mixes', 'recents', 'radios', 'albums', 'return', 'similar', 'more'];
 function refreshHome() {
   if (tabDrawnAt.home === tabStamp()) return;
-  const parts = homeDrawn && homeParts();
-  if (!parts || parts.shape !== homeDrawn.shape) { renderHome(); return; }
+  // A category's home, or not all drawn yet; or another account's (signed in,
+  // out, switched: nothing of the one before shown a moment longer): drawn at once
+  if (!homeDrawn || homeDrawn.user !== (currentUser?.id || '')) { renderHome(); return; }
+  if (homeShape() !== homeDrawn.shape) { renderHomeInSlices({ behind: true }); return; }
+  const parts = homeParts();
   const container = $('sections-container');
   let before = null; // the section the next one goes after
   for (const key of homeDrawn.order) {
@@ -1906,8 +1909,11 @@ function refreshHome() {
 // tap (play, pause) is answered between sections rather than after all of
 // them. A drawing begun after it (renderHome) stops it
 const SLICE_MS = 12;
-async function renderHomeInSlices() {
-  const draw = homeDrawing();
+// behind: drawn off screen, the home as it was kept on screen meanwhile, then
+// shown at once (refreshHome: the whole home drawn again on a phone held the
+// screen for half a second)
+async function renderHomeInSlices({ behind = false } = {}) {
+  const draw = homeDrawing({ behind });
   if (!draw) return;
   for (const key of draw.order) {
     // The theme playlists are the longest to work out: a few themes per task
@@ -1927,30 +1933,39 @@ async function renderHomeInSlices() {
 // The home's sections, to be added in order: { order, add(key), stale() };
 // null when there is nothing to draw, or the chosen category's home was drawn
 let homeDrawings = 0;
-let homeDrawn = null; // { order, shape } of the home on screen, all drawn (refreshHome); null: a category's, or being drawn
-function homeDrawing() {
-  const container = $('sections-container');
+let homeDrawn = null; // { order, shape, user } of the home on screen, all drawn (refreshHome); null: a category's, or being drawn
+function homeDrawing({ behind = false } = {}) {
+  const shown = $('sections-container');
   if (!allTracks.length) return null;
   const drawing = ++homeDrawings;
-  container.innerHTML = '';
   tabDrawnAt.home = tabStamp();
   renderHomeBar();
   homeDrawn = null;
 
   // A category chosen in the top bar: its own home
   const chosen = CATEGORIES.find((c) => c.id === homeFilter);
-  if (chosen) { renderCategoryHome(container, chosen); return null; }
+  if (chosen) { shown.innerHTML = ''; renderCategoryHome(shown, chosen); return null; }
 
+  // Behind: into a container off the page, put in place once all drawn
+  const container = behind ? document.createElement('div') : shown;
+  if (!behind) container.innerHTML = '';
   const { sections, order, shape } = homeParts();
   return {
     order,
     stale: () => drawing !== homeDrawings,
     add: (key) => {
       const el = sections[key]();
-      if (el) { el.dataset.home = key; container.appendChild(el); }
+      if (!el) return;
+      el.dataset.home = key;
+      if (behind) el.classList.remove('animate-in'); // in place of the home shown, as if it had been there
+      container.appendChild(el);
     },
     // All of it drawn (until then, refreshHome draws it whole)
-    done: () => { if (drawing === homeDrawings) homeDrawn = { order, shape }; },
+    done: () => {
+      if (drawing !== homeDrawings) return;
+      if (behind) shown.replaceChildren(...container.childNodes);
+      homeDrawn = { order, shape, user: currentUser?.id || '' };
+    },
   };
 }
 
@@ -1966,7 +1981,7 @@ function homeParts() {
   const newest = allTracks.slice(0, 15);
   const popularShown = popularTracks.slice(0, 25);
   const topReciters = reciters.filter((r) => r.count > 0).sort((a, b) => (b.hasPhoto - a.hasPhoto) || (b.count - a.count)).slice(0, 12);
-  const returning = recent.length > 0 || lib.likes.size > 0 || lib.follows.size > 0;
+  const returning = isReturning(recent);
   const w = taste();
 
   const sections = {
@@ -2067,11 +2082,13 @@ function homeParts() {
   const order = returning
     ? ['quick', 'newest', 'occasion', 'mine', 'friday', 'mixes', 'playlists', 'recents', 'followed', 'radios', 'albums', 'return', 'likes', 'similar', 'popular', 'short', 'more', 'reciters', 'daily', 'feedback']
     : ['quick', 'newest', 'occasion', 'mine', 'friday', 'playlists', 'reciters', 'popular', 'albums', 'radios', 'short', 'daily', 'more', 'feedback'];
-  // The account, the library, their likes, playlists, follows and what they
-  // hid, the order, the day (today's picks, the occasion)
-  const shape = [currentUser?.id || '', dataVersion, libVersion, lib.hidden.size, returning, todaySeed()].join('|');
-  return { sections, order, shape };
+  return { sections, order, shape: homeShape(returning) };
 }
+// A listener who has played, liked or followed (their home's order)
+function isReturning(recent = historyTracks()) { return recent.length > 0 || lib.likes.size > 0 || lib.follows.size > 0; }
+// The account, the library, their likes, playlists, follows and what they
+// hid, the order, the day (today's picks, the occasion)
+function homeShape(returning = isReturning()) { return [currentUser?.id || '', dataVersion, libVersion, lib.hidden.size, returning, todaySeed()].join('|'); }
 
 // ═══ The home screen's last card: what the listeners think of the app ═══
 // Stars (1–5), what they liked (or what should be better), a word, and a like

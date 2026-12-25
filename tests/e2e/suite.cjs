@@ -127,7 +127,10 @@ async function startServer() {
     const keysA = (await L.lsKeys(page)).filter((k) => k.endsWith(`@${L.USERS.A.id}`));
     expect(keysA.some((k) => k.startsWith('sawt_history@')) && keysA.some((k) => k.startsWith('sawt_last@')), 'A\'s listening kept under A\'s keys', keysA);
 
-    const homeA = await page.evaluate(() => { window.goHome(); return document.getElementById('home-view').innerText; });
+    // (the same account: its home drawn again off screen, then put in its place)
+    await page.evaluate(() => window.goHome());
+    await L.until(() => page.evaluate(() => document.getElementById('home-view').innerText.includes('تم الاستماع إليه مؤخراً')));
+    const homeA = await page.evaluate(() => document.getElementById('home-view').innerText);
     expect(homeA.includes('تم الاستماع إليه مؤخراً'), 'A\'s home has its recently played section');
     // Sign out from the account screen
     await L.logout(page);
@@ -1277,6 +1280,7 @@ async function startServer() {
     // 2. The first track played: the home is a returning listener's now, drawn whole
     await page.evaluate(() => window.goHome());
     expect(await homeShown(), 'the home on screen');
+    await L.until(async () => (await kept()).order.includes('recents'));
     let home = await kept();
     expect(home.order.includes('recents'), 'a returning listener\'s home, drawn whole (its recently played section)', home.order);
     expect(await page.evaluate((t) => document.querySelector('#sections-container [data-home="recents"] .mini-row .ellipsis')?.textContent?.includes(t), first), 'the track played, first in its recently played', first);
@@ -1316,6 +1320,22 @@ async function startServer() {
     await page.evaluate(() => window.goHome());
     const again = await kept();
     expect(again.same.length === again.order.length, 'and once drawn, not again', again);
+
+    // 4b. A like (the home's shape: their likes): the whole home drawn again off
+    // screen, the home as it was kept on screen meanwhile, then put in its place
+    await mark();
+    await page.evaluate(() => window.goSearch());
+    await page.click('#mp-like-btn');
+    const during = await page.evaluate(() => {
+      window.goHome();
+      const now = [...document.querySelectorAll('#sections-container > [data-home]')];
+      return { order: now.map((el) => el.dataset.home), same: now.filter((el) => window.__marks.get(el.dataset.home) === el).length };
+    });
+    expect(during.same === during.order.length && !during.order.includes('likes'), 'meanwhile, the home as it was, on screen', during);
+    await L.until(async () => (await kept()).order.includes('likes'));
+    const liked = await kept();
+    expect(liked.order.includes('likes') && liked.same.length === 0, 'then the whole home drawn again, its likes in it', liked);
+    expect(await page.evaluate(() => document.querySelectorAll('#sections-container > .animate-in').length === 0), 'put in its place at once, no fade in');
 
     // 5. The search tab's categories: their counts right, the grid drawn once
     await page.evaluate(() => window.goSearch());
