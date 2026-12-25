@@ -428,7 +428,8 @@ async function startServer() {
     await L.boot(page, mock);
     const state = () => page.evaluate(() => ({
       reading: document.body.classList.contains('reading'),
-      homeShown: getComputedStyle(document.getElementById('home-view')).display === 'block',
+      // On screen: shown, and not kept laid out behind another view (view-kept)
+      homeShown: getComputedStyle(document.getElementById('home-view')).display === 'block' && !document.getElementById('home-view').classList.contains('view-kept'),
       appNav: getComputedStyle(document.querySelector('.bottom-nav:not(.read-nav)')).display,
       readNav: getComputedStyle(document.getElementById('read-nav')).display,
       lines: document.querySelectorAll('#read-app .rq-line').length,
@@ -1241,6 +1242,104 @@ async function startServer() {
       expect(thrown.length === 0, 'offline: nothing thrown', thrown);
       await ctx.setOffline(false);
     }
+  });
+
+  await test('T27', 'Smooth getting about: the ring moves with no transition; back to the home after a track, only its listening sections drawn again (the rest the same elements); the home kept laid out, hidden, behind another view; a reciter\'s many albums drawn as the row is scrolled; the search tab\'s counts, drawn once', async ({ browser, expect }) => {
+    // رادود 2 with 50 albums of 5 tracks (its 250 tracks)
+    const albums = (db) => { let n = 0; for (const t of db.audio_library) if (t.reciter_name === 'رادود 2') t.album = `ألبوم ${Math.floor(n++ / 5) + 1}`; };
+    const { page, mock } = await L.newPage(browser, { db: albums, wavSeconds: 30 });
+    await L.boot(page, mock);
+    const homeShown = () => page.evaluate(() => { const h = document.getElementById('home-view'); return getComputedStyle(h).display === 'block' && !h.classList.contains('view-kept'); });
+    const play = async (id) => {
+      await page.evaluate((i) => window.openTrackDetail(i), id);
+      await page.locator('#td-play-btn').waitFor({ state: 'visible' });
+      // Its fade in over first (tapped while it moves, the test's click scrolls the page to find it)
+      await page.evaluate(() => Promise.all(document.getElementById('track-detail-view').getAnimations().map((a) => a.finished)));
+      await page.click('#td-play-btn');
+      await L.until(() => page.evaluate(() => document.body.classList.contains('np-playing')));
+      return page.evaluate(() => document.getElementById('td-title').textContent);
+    };
+    // Each home section marked: the same element later, or one drawn again
+    const mark = () => page.evaluate(() => { window.__marks = new Map([...document.querySelectorAll('#sections-container > [data-home]')].map((el) => [el.dataset.home, el])); });
+    const kept = () => page.evaluate(() => {
+      const now = [...document.querySelectorAll('#sections-container > [data-home]')];
+      return { order: now.map((el) => el.dataset.home), same: now.filter((el) => window.__marks?.get(el.dataset.home) === el).map((el) => el.dataset.home) };
+    });
+
+    // 1. The ring: no transition, and it moves as the track plays
+    const first = await play(2400);
+    const ring = await page.evaluate(() => { const r = document.getElementById('mp-ring-fill'); return { prop: getComputedStyle(r).transitionProperty, dur: getComputedStyle(r).transitionDuration, at: r.style.strokeDashoffset }; });
+    expect(!/stroke-dashoffset|all/.test(ring.prop) || ring.dur.split(',').every((d) => parseFloat(d) === 0), 'the ring: no transition', ring);
+    await L.sleep(1500);
+    const ringLater = await page.evaluate(() => document.getElementById('mp-ring-fill').style.strokeDashoffset);
+    expect(ringLater && ringLater !== ring.at && parseFloat(ringLater) < 136.66, 'the ring moves as it plays', { before: ring.at, after: ringLater });
+
+    // 2. The first track played: the home is a returning listener's now, drawn whole
+    await page.evaluate(() => window.goHome());
+    expect(await homeShown(), 'the home on screen');
+    let home = await kept();
+    expect(home.order.includes('recents'), 'a returning listener\'s home, drawn whole (its recently played section)', home.order);
+    expect(await page.evaluate((t) => document.querySelector('#sections-container [data-home="recents"] .mini-row .ellipsis')?.textContent?.includes(t), first), 'the track played, first in its recently played', first);
+
+    // 3. The home kept laid out behind the search tab: hidden, nothing in it to focus
+    await mark();
+    await page.evaluate(() => window.goSearch());
+    const behind = await page.evaluate(() => {
+      const h = document.getElementById('home-view');
+      const b = h.querySelector('button, [tabindex]');
+      if (b) b.focus();
+      return { kept: h.classList.contains('view-kept'), height: h.getBoundingClientRect().height, focused: !!b && document.activeElement === b, cardShown: h.querySelector('.square-card')?.checkVisibility() };
+    });
+    expect(behind.kept && behind.height === 0 && !behind.focused && behind.cardShown === false, 'the home behind the search tab: kept, no height, not shown, nothing in it focused', behind);
+    expect(await page.locator('#sections-container .square-card').first().isVisible() === false, 'its cards not visible');
+    expect(await page.locator('#genre-grid .genre-card').first().isVisible(), 'the search tab on screen');
+    await page.evaluate(() => window.goHome());
+    home = await kept();
+    expect(await homeShown() && home.same.length === home.order.length, 'back to it, nothing played: the same home, not drawn again', home);
+
+    // 4. Another track played: back home, only the listening sections drawn again, in place
+    const second = await play(2300);
+    await page.evaluate(() => window.goSearch());
+    await page.evaluate(() => window.goHome());
+    const after = await kept();
+    const listening = ['quick', 'mixes', 'recents', 'radios', 'albums', 'return', 'similar', 'more'];
+    const others = after.order.filter((k) => !listening.includes(k));
+    expect(JSON.stringify(after.order) === JSON.stringify(home.order), 'the same sections, in the same order', { before: home.order, after: after.order });
+    expect(others.length > 3 && others.every((k) => after.same.includes(k)), 'the other sections: the same elements, not drawn again', { others, same: after.same });
+    expect(!after.same.includes('recents'), 'its recently played drawn again', after.same);
+    const recentFirst = await page.evaluate(() => document.querySelector('#sections-container [data-home="recents"] .mini-row .ellipsis')?.textContent || '');
+    expect(recentFirst.includes(second), 'the second track first in its recently played', { recentFirst, second });
+    const animated = await page.evaluate(() => document.querySelector('#sections-container [data-home="recents"]').classList.contains('animate-in'));
+    expect(!animated, 'drawn again in place: no fade in');
+    await mark();
+    await page.evaluate(() => window.goSearch());
+    await page.evaluate(() => window.goHome());
+    const again = await kept();
+    expect(again.same.length === again.order.length, 'and once drawn, not again', again);
+
+    // 5. The search tab's categories: their counts right, the grid drawn once
+    await page.evaluate(() => window.goSearch());
+    const cards = await page.evaluate(() => [...document.querySelectorAll('#genre-grid .genre-card')].map((c) => ({ title: c.querySelector('.genre-card-title').firstChild.textContent.trim(), count: c.querySelector('.genre-card-count').textContent })));
+    const byTitle = Object.fromEntries(cards.map((c) => [c.title, c.count]));
+    expect(cards.length === 4 && ['قصائد حسينية', 'أدعية ومناجاة', 'مواليد', 'نعي'].every((t) => /625/.test(byTitle[t] || '')), 'the four categories with tracks, 625 each', cards);
+    await page.evaluate(() => { window.__card = document.querySelector('#genre-grid .genre-card'); });
+    await page.evaluate(() => window.goHome());
+    await page.evaluate(() => window.goSearch());
+    expect(await page.evaluate(() => document.querySelector('#genre-grid .genre-card') === window.__card), 'back to the search tab: the grid not drawn again');
+
+    // 6. A reciter with 50 albums: 12 drawn, the next as the row is scrolled, all of them in the end
+    await page.evaluate(() => window.openArtistDetail('رادود 2'));
+    await L.until(() => page.locator('#page-view .rc-albums .square-card').count());
+    const count = () => page.locator('#page-view .rc-albums .square-card').count();
+    const firstCount = await count();
+    expect(firstCount === 12, 'the albums row: its first 12 cards', firstCount);
+    for (let i = 0; i < 10 && (await count()) < 50; i++) {
+      await page.evaluate(() => document.querySelector('#page-view .rc-albums .horizontal-scroller').lastElementChild.scrollIntoView({ block: 'nearest', inline: 'end', behavior: 'instant' }));
+      await L.sleep(250);
+    }
+    const names = await page.evaluate(() => [...document.querySelectorAll('#page-view .rc-albums .square-title')].map((x) => x.textContent));
+    expect(names.length === 50 && new Set(names).size === 50, 'scrolled along: all 50, each once', { n: names.length, unique: new Set(names).size });
+    expect(realErrors(page).length === 0, 'no page errors', realErrors(page));
   });
 
   if (server) server.kill();

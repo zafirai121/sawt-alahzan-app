@@ -10,6 +10,7 @@ import { LOGIN_GATE, TURNSTILE_SITE_KEY, TURNSTILE_TEST_KEY, gateAnswer, gateMes
 import { isStale, merged, retryDelay } from './refresh.js';
 import { loadSnapshot, mostListened, rowsOf, withAdded } from './library_snapshot.js';
 import { inSlices, nextTask, workerReader } from './slices.js';
+import { categoryCounts } from './category_counts.js';
 import { clearAction, rememberAction, takeAction } from './pending_auth.js';
 import { countOf, listensCount, RECITERS, tracksCount } from './counts.js';
 import { MAX_ATTEMPTS, STALL_MS, reconnectDelay, shouldRetry } from './audio_recovery.js';
@@ -150,7 +151,8 @@ const formatTime = (s) => {
   return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
 };
 // Western digits with a comma (5,000), as the phone app's, whatever the browser's language
-const formatCount = (n) => (n || 0).toLocaleString('en-US');
+const COUNT_FORMAT = new Intl.NumberFormat('en-US'); // made once: one per number was slow on a long page
+const formatCount = (n) => COUNT_FORMAT.format(n || 0);
 
 // Same order every time for a given seed (a "daily" mix that doesn't reshuffle on every tap)
 function seededShuffle(list, seed) {
@@ -1420,8 +1422,19 @@ const topPage = () => [...navStack].reverse().find((e) => e.type === 'page');
 // section glows in the colour of its first cover, bright (see paintGlow)
 const GLOW_VIEWS = new Set(['playlist-detail-view']);
 
+// The home, while another view is on screen, is kept laid out where the
+// browser can (content-visibility: hidden, see #home-view.view-kept): shown
+// again, it is only painted. Hidden with display: none, its 1,700 elements and
+// 240 pictures were laid out anew at every return to it (a tab, back from a
+// page). Elsewhere (Safari before 18), display: none as before
+const KEEP_HOME = typeof CSS !== 'undefined' && CSS.supports?.('content-visibility', 'hidden');
+const homeOnScreen = () => { const h = $('home-view'); return h.style.display !== 'none' && !h.classList.contains('view-kept'); };
 function showView(viewId, scrollTop = 0) {
-  document.querySelectorAll('.view').forEach((v) => { v.style.display = v.id === viewId ? 'block' : 'none'; });
+  document.querySelectorAll('.view').forEach((v) => {
+    const on = v.id === viewId;
+    if (v.id === 'home-view' && KEEP_HOME) { v.style.display = 'block'; v.classList.toggle('view-kept', !on); return; }
+    v.style.display = on ? 'block' : 'none';
+  });
   document.querySelector('.top-gradient').style.display = GLOW_VIEWS.has(viewId) ? 'block' : 'none';
   mainEl().scrollTo(0, scrollTop);
   startPageScroll(viewId);
@@ -1688,13 +1701,13 @@ function goTab(tab) {
   mainNav.select(Object.keys(TABS).indexOf(tab));
 }
 
-window.goHome = () => { goTab('home'); if (tabDrawnAt.home !== tabStamp()) renderHome(); };
+window.goHome = () => { goTab('home'); refreshHome(); };
 window.goSearch = () => { goTab('search'); renderTab(); };
 window.goLibrary = () => { goTab('library'); renderTab(); };
 window.goProfile = () => { goTab('profile'); renderTab(); };
 
 function renderTab() {
-  if (currentTab === 'home') renderHome();
+  if (currentTab === 'home') refreshHome();
   else if (currentTab === 'library') renderLibrary();
   else if (currentTab === 'search') renderSearchHome();
   else if (currentTab === 'downloads') renderDownloadsTab();
@@ -1812,10 +1825,31 @@ function reciterCard(r) {
   return clickable(card, () => openArtistDetail(r.name));
 }
 
+// A row of cards across. A long one (a reciter's albums, a category's
+// reciters: hundreds) draws its first cards, then the next ones as it is
+// scrolled towards them: drawn all at once, a reciter's page held the screen
+// for half a second on a phone
+const ROW_AT_ONCE = 20; // up to this many cards, all at once
+const ROW_STEP = 12;
 function scroller(items, make) {
   const row = document.createElement('div');
   row.className = 'horizontal-scroller';
-  items.forEach((it) => row.appendChild(make(it)));
+  if (items.length <= ROW_AT_ONCE || typeof IntersectionObserver === 'undefined') {
+    items.forEach((it) => row.appendChild(make(it)));
+    return row;
+  }
+  let at = 0;
+  // The last card drawn coming within a row's width of sight: the next ones
+  const near = new IntersectionObserver((entries) => {
+    if (!entries.some((e) => e.isIntersecting)) return;
+    near.disconnect();
+    more();
+  }, { root: row, rootMargin: '0px 100%' });
+  const more = () => {
+    for (const end = Math.min(at + ROW_STEP, items.length); at < end; at++) row.appendChild(make(items[at]));
+    if (at < items.length) near.observe(row.lastElementChild);
+  };
+  more();
   return row;
 }
 
@@ -1834,7 +1868,38 @@ function showLoading() {
 
 function renderHome() {
   const draw = homeDrawing();
-  if (draw) draw.order.forEach(draw.add);
+  if (!draw) return;
+  draw.order.forEach(draw.add);
+  draw.done();
+}
+
+// The home shown again (its tab, or back to it from a page). When only the
+// listening has changed since it was drawn (a track played: the same account,
+// library, likes, follows and day), only its sections that come from what they
+// listened to are drawn again, in place; anything else, the whole home, as
+// before. Drawn whole after every track played, it held the screen for half a
+// second on a phone each time they came back to it
+const LISTENING_SECTIONS = ['quick', 'mixes', 'recents', 'radios', 'albums', 'return', 'similar', 'more'];
+function refreshHome() {
+  if (tabDrawnAt.home === tabStamp()) return;
+  const parts = homeDrawn && homeParts();
+  if (!parts || parts.shape !== homeDrawn.shape) { renderHome(); return; }
+  const container = $('sections-container');
+  let before = null; // the section the next one goes after
+  for (const key of homeDrawn.order) {
+    const old = container.querySelector(`:scope > [data-home="${key}"]`);
+    if (!LISTENING_SECTIONS.includes(key)) { if (old) before = old; continue; }
+    const el = parts.sections[key]();
+    if (el) {
+      el.dataset.home = key;
+      el.classList.remove('animate-in'); // in place, as if it had been there
+      if (old) old.replaceWith(el); else if (before) before.after(el); else container.prepend(el);
+      before = el;
+    } else if (old) {
+      old.remove();
+    }
+  }
+  tabDrawnAt.home = tabStamp();
 }
 
 // The home drawn a section per task, as it is once the library has come: a
@@ -1856,11 +1921,13 @@ async function renderHomeInSlices() {
     await nextTask();
     if (draw.stale()) return;
   }
+  draw.done();
 }
 
 // The home's sections, to be added in order: { order, add(key), stale() };
 // null when there is nothing to draw, or the chosen category's home was drawn
 let homeDrawings = 0;
+let homeDrawn = null; // { order, shape } of the home on screen, all drawn (refreshHome); null: a category's, or being drawn
 function homeDrawing() {
   const container = $('sections-container');
   if (!allTracks.length) return null;
@@ -1868,11 +1935,29 @@ function homeDrawing() {
   container.innerHTML = '';
   tabDrawnAt.home = tabStamp();
   renderHomeBar();
+  homeDrawn = null;
 
   // A category chosen in the top bar: its own home
   const chosen = CATEGORIES.find((c) => c.id === homeFilter);
   if (chosen) { renderCategoryHome(container, chosen); return null; }
 
+  const { sections, order, shape } = homeParts();
+  return {
+    order,
+    stale: () => drawing !== homeDrawings,
+    add: (key) => {
+      const el = sections[key]();
+      if (el) { el.dataset.home = key; container.appendChild(el); }
+    },
+    // All of it drawn (until then, refreshHome draws it whole)
+    done: () => { if (drawing === homeDrawings) homeDrawn = { order, shape }; },
+  };
+}
+
+// What the home is made of: its sections (each a function drawing it), their
+// order, and its shape: what, other than what they listened to, it is drawn
+// from (the same shape: refreshHome draws only the listening's sections again)
+function homeParts() {
   const recent = historyTracks();
   const liked = likedTracks();
   // What they played from (a reciter, a playlist, the likes, a radio, a track...), newest first
@@ -1982,14 +2067,10 @@ function homeDrawing() {
   const order = returning
     ? ['quick', 'newest', 'occasion', 'mine', 'friday', 'mixes', 'playlists', 'recents', 'followed', 'radios', 'albums', 'return', 'likes', 'similar', 'popular', 'short', 'more', 'reciters', 'daily', 'feedback']
     : ['quick', 'newest', 'occasion', 'mine', 'friday', 'playlists', 'reciters', 'popular', 'albums', 'radios', 'short', 'daily', 'more', 'feedback'];
-  return {
-    order,
-    stale: () => drawing !== homeDrawings,
-    add: (key) => {
-      const el = sections[key]();
-      if (el) { el.dataset.home = key; container.appendChild(el); }
-    },
-  };
+  // The account, the library, their likes, playlists, follows and what they
+  // hid, the order, the day (today's picks, the occasion)
+  const shape = [currentUser?.id || '', dataVersion, libVersion, lib.hidden.size, returning, todaySeed()].join('|');
+  return { sections, order, shape };
 }
 
 // ═══ The home screen's last card: what the listeners think of the app ═══
@@ -2970,7 +3051,7 @@ function renderHomeBar() {
 }
 function paintHomeBar() {
   const bar = $('home-bar');
-  if (bar.style.display === 'none' || $('home-view').style.display === 'none') return;
+  if (bar.style.display === 'none' || !homeOnScreen()) return;
   bar.classList.toggle('stuck', bar.getBoundingClientRect().top <= mainEl().getBoundingClientRect().top + 1);
 }
 let homeBarFrame = 0;
@@ -4481,17 +4562,25 @@ function similarTo(track, n, { others = false } = {}) {
 }
 
 // ═══ Search ══════════════════════════════════════════════════════════════════
+// The search tab's categories, counted once per library (categoryCounts)
+const searchCounts = { key: '', counts: null };
 function renderSearchHome() {
   const grid = $('genre-grid');
+  // Drawn already from the same library: left as it is
+  const key = `${dataVersion}:${allTracks.length}:${libraryComing()}`;
+  if (grid.dataset.drawn === key && grid.children.length) return;
+  grid.dataset.drawn = key;
+  if (searchCounts.key !== key) Object.assign(searchCounts, { key, counts: categoryCounts(allTracks, CATEGORIES) });
   grid.innerHTML = '';
-  browsableCategories().forEach((cat) => {
-    const inCat = allTracks.filter((t) => cat.values.includes(t.category));
+  // As browsableCategories: those with tracks, once there are tracks
+  CATEGORIES.filter((cat) => !allTracks.length || searchCounts.counts.get(cat).count).forEach((cat) => {
+    const { count, first } = searchCounts.counts.get(cat);
     const card = document.createElement('div');
     card.className = 'genre-card';
     card.style.backgroundColor = cat.color;
     card.innerHTML = `
-      <div class="genre-card-title">${esc(cat.title)}<div class="genre-card-count">${libraryComing() ? '' : tracksCount(inCat.length)}</div></div>
-      <img src="${esc(inCat[0] ? thumb(inCat[0].coverImage, 65) : FALLBACK_COVER)}" class="genre-card-img" alt="" loading="lazy" />`;
+      <div class="genre-card-title">${esc(cat.title)}<div class="genre-card-count">${libraryComing() ? '' : tracksCount(count)}</div></div>
+      <img src="${esc(first ? thumb(first.coverImage, 65) : FALLBACK_COVER)}" class="genre-card-img" alt="" loading="lazy" />`;
     grid.appendChild(clickable(card, () => openCategoryDetail(cat)));
   });
 }
@@ -7025,6 +7114,9 @@ function paintPlayButtons() {
 
 let isDragging = false;
 const RING = 2 * Math.PI * 21.75; // the ring's length (r = 21.75 in a 46 box)
+// A text written only when it changes (the times, a few times a second while a
+// track plays: the same text written again still had the page laid out again)
+const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
 function updateProgressUI() {
   const d = audio.duration;
   if (!d || !isFinite(d)) return;
@@ -7035,9 +7127,9 @@ function updateProgressUI() {
     const range = $('fp-progress');
     range.value = pct;
     range.style.setProperty('--pct', `${pct}%`);
-    $('fp-current-time').textContent = formatTime(audio.currentTime);
+    setText($('fp-current-time'), formatTime(audio.currentTime));
   }
-  $('fp-total-time').textContent = formatTime(d);
+  setText($('fp-total-time'), formatTime(d));
   if ('mediaSession' in navigator && navigator.mediaSession.setPositionState) {
     try { navigator.mediaSession.setPositionState({ duration: d, position: Math.min(audio.currentTime, d), playbackRate: audio.playbackRate }); } catch { /* ignore */ }
   }

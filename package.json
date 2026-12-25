@@ -8,7 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "deploy": "node tools/deploy-pages.mjs",
-    "test": "node --test tests/uploads.test.mjs tests/login.test.mjs tests/frame_guard.test.mjs tests/refresh.test.mjs tests/pending_auth.test.mjs tests/counts.test.mjs tests/titles.test.mjs tests/audio_recovery.test.mjs tests/player_prev.test.mjs tests/social.test.mjs tests/deploy_guard.test.mjs tests/deploy_pages.test.mjs tests/curved_nav.test.mjs tests/synced_lyrics.test.mjs tests/library_snapshot.test.mjs tests/cover_sizes.test.mjs tests/offline_audio.test.mjs tests/playlists.test.mjs tests/slices.test.mjs",
+    "test": "node --test tests/uploads.test.mjs tests/login.test.mjs tests/frame_guard.test.mjs tests/refresh.test.mjs tests/pending_auth.test.mjs tests/counts.test.mjs tests/titles.test.mjs tests/audio_recovery.test.mjs tests/player_prev.test.mjs tests/social.test.mjs tests/deploy_guard.test.mjs tests/deploy_pages.test.mjs tests/curved_nav.test.mjs tests/synced_lyrics.test.mjs tests/library_snapshot.test.mjs tests/cover_sizes.test.mjs tests/offline_audio.test.mjs tests/playlists.test.mjs tests/slices.test.mjs tests/category_counts.test.mjs",
     "test:e2e": "node tests/e2e/suite.cjs"
   },
   "devDependencies": {

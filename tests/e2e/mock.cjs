@@ -129,6 +129,7 @@ function libraryFiles(db, mode, newest = 2) {
 
 function createMock(opts = {}) {
   const db = makeDb();
+  if (opts.db) opts.db(db); // a test's own changes to the library
   const log = [];          // every request: { method, path, query, body, user }
   const hooks = opts.hooks || {}; // per-test changes: (req) => response | undefined
   const wav = silentWav(opts.wavSeconds || 1);

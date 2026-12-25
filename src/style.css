@@ -1009,7 +1009,10 @@ button.stat-box:active { opacity: 0.7; }
 .mp-ring > svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
 .ring-track, .ring-fill { fill: none; stroke-width: 2.5; }
 .ring-track { stroke: rgba(255,255,255,0.2); }
-.ring-fill { stroke: url(#gold-ring); stroke-linecap: round; stroke-dasharray: 136.66; stroke-dashoffset: 136.66; transition: stroke-dashoffset 0.5s linear; }
+/* No transition: the ring moves a fraction of a pixel at each of the player's few
+   updates a second, and a transition restarted at each kept the page's thread busy
+   every frame for as long as a track played (every tap and page waited on it) */
+.ring-fill { stroke: url(#gold-ring); stroke-linecap: round; stroke-dasharray: 136.66; stroke-dashoffset: 136.66; }
 .mp-play {
   position: absolute; top: 5px; left: 5px; width: 36px; height: 36px; border-radius: 50%; border: none; background: white; color: #121212; font-size: 16px;
   display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
@@ -1658,6 +1661,10 @@ button.device-row { cursor: pointer; }
 @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
 .animate-in { animation: fadeIn 0.4s ease forwards; }
 .view { animation: fadeIn 0.25s ease; flex-shrink: 0; } /* a view is as tall as its content: never squeezed to the screen (its end would go under the player) */
+/* The home while another view is on screen (showView): kept laid out, nothing
+   of it drawn, no height, nothing in it to tap, focus or read aloud. Shown
+   again, it fades in as any view (its animation starts again) */
+#home-view.view-kept { content-visibility: hidden; animation: none; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
