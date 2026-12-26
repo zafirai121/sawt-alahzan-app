@@ -180,6 +180,16 @@ function createMock(opts = {}) {
       const r = await hooks.cover(url, req);
       if (r) { log.push({ method, path: url.pathname, kind: 'cover', query: url.search, status: r.status }); return route.fulfill({ headers: cors, ...r }); }
     }
+    // Tracks on soutalahzan.com, answered as it does: the part asked for
+    if (url.origin === 'https://soutalahzan.com' && url.pathname.startsWith('/sounds/')) {
+      const range = req.headers().range || '';
+      log.push({ method, path: url.pathname, kind: 'media', query: url.search, range });
+      const m = /^bytes=(\d+)-(\d*)$/.exec(range);
+      const type = { ...cors, 'content-type': 'audio/wav', 'accept-ranges': 'bytes' };
+      if (!m) return route.fulfill({ status: 200, headers: type, body: wav });
+      const end = m[2] ? Math.min(Number(m[2]), wav.length - 1) : wav.length - 1;
+      return route.fulfill({ status: 206, headers: { ...type, 'content-range': `bytes ${m[1]}-${end}/${wav.length}` }, body: wav.subarray(Number(m[1]), end + 1) });
+    }
     // The library's files, when this test has them (otherwise none, as before they were made)
     if (url.origin === 'https://soutalahzan.com' && url.pathname.startsWith('/library/v1/') && opts.libraryFiles) {
       log.push({ method, path: url.pathname, kind: 'files', query: url.search, t: Date.now() });

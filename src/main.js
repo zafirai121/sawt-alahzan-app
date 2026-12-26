@@ -17,7 +17,7 @@ import { adminPost, emptyPages, idsWithout, mayDeletePage, pageConfirmText, page
 import { MAX_ATTEMPTS, STALL_MS, reconnectDelay, shouldRetry } from './audio_recovery.js';
 import { curvedNav } from './curved_nav.js';
 import { SMALL_PX, afterSmallFailed, smallCover } from './cover_sizes.js';
-import { downloadUrls, playableUrl } from './offline_audio.js';
+import { WORKER, downloadUrls, downloadedUrl, offlineUrl, playableUrl } from './offline_audio.js';
 import { BLOCKED_SAID, HOLD_MS, MACHINE_NOTE, MOST_POLLS, NONE_SAID, POLL_MS, TIMING_MORE, TIMING_SAID, activeLine, cardFor, readLyrics, requestLyrics, writtenText } from './synced_lyrics.js';
 
 // Sizes that follow a card's width (cqw: the occasion, radio and mix cards):
@@ -995,7 +995,7 @@ const downloadedTracks = () => [...lib.downloads].map(downloadedTrack).filter(Bo
 // Where a track plays from: its download, under the address it was saved at, even
 // once the library gives it another (an MP3 made a smaller AAC copy); else the library's
 const inAudioCache = async (url) => Boolean(await (await caches.open(AUDIO_CACHE)).match(url));
-const playUrl = (track) => ('caches' in window ? playableUrl(track, lib.downloads, downloadMeta, inAudioCache) : Promise.resolve(track.audioUrl));
+const playUrl = (track) => ('caches' in window ? playableUrl(track, lib.downloads, downloadMeta, inAudioCache, navigator.serviceWorker?.controller) : Promise.resolve(track.audioUrl));
 
 // Still downloaded by an account on this device (or by its guest): the file stays for them
 const listedAnywhere = (id) => Object.keys(localStorage).some((k) => /^sawt_downloads(@|$)/.test(k)
@@ -4309,7 +4309,9 @@ function openPreviews(of) {
     const t = tracks[i];
     start = previewStart(t);
     pausedByUser = false;
-    player.src = t.audioUrl;
+    // Its download, if it has one (at once: some browsers let it play only straight from the tap)
+    const saved = downloadedUrl(t.id, lib.downloads, downloadMeta);
+    player.src = saved ? offlineUrl(saved, navigator.serviceWorker?.controller) : t.audioUrl;
     player.play().catch(() => {});
     paintPlaying();
   };
@@ -8881,6 +8883,6 @@ if (webPlatform() === 'web-android') $('android-dl').hidden = false;
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch((e) => console.warn('SW registration failed:', e));
+    navigator.serviceWorker.register(`${import.meta.env.BASE_URL}${WORKER}`).catch((e) => console.warn('SW registration failed:', e));
   });
 }

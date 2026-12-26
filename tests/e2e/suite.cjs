@@ -1481,6 +1481,83 @@ async function startServer() {
     expect(errors.length === 0, 'no page errors', errors);
   });
 
+  await test('T29', 'Under the service worker: a streamed track\'s sound does not come through it; a downloaded one plays from its download with no connection, moves about in it, and so does its preview', async ({ browser, expect }) => {
+    const sound = (id) => `https://soutalahzan.com/sounds/${id}.wav`;
+    const db = (d) => { for (const id of [7, 1000]) d.audio_library.find((t) => t.id === id).file_url = sound(id); };
+    const { page, mock, ctx } = await L.newPage(browser, { db, wavSeconds: 60, serviceWorkers: 'allow' });
+    // The page's sounds: the player's first
+    await ctx.addInitScript(() => {
+      const Real = window.Audio;
+      window.__sounds = [];
+      window.Audio = function Audio(...args) { const s = new Real(...args); window.__sounds.push(s); return s; };
+    });
+    const player = () => page.evaluate(() => { const a = window.__sounds[0]; return { at: a.currentTime, of: a.duration, src: a.currentSrc, playing: !a.paused, error: a.error?.code || 0 }; });
+    const playsPast = (s) => L.until(async () => { const p = await player(); return p.playing && !p.error && p.at > s; });
+    const served = [];
+    page.on('response', (r) => { if (r.url().includes('/sounds/')) served.push({ url: r.url(), worker: r.fromServiceWorker() }); });
+    const of = (id) => served.filter((r) => r.url.startsWith(sound(id)));
+    const asked = () => mock.log.filter((e) => e.kind === 'media').length;
+
+    await L.boot(page, mock);
+    await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+    await page.reload();
+    await L.until(() => page.evaluate(() => !!navigator.serviceWorker.controller));
+    await L.until(() => L.pageReqs(mock).length >= 6);
+    expect(await page.evaluate(() => !!navigator.serviceWorker.controller), 'under the service worker');
+
+    // Streamed
+    await playTitle(page, 'قصيدة الصفحة الثانية');
+    expect(await playsPast(0.5), 'a streamed track plays', await player());
+    expect(of(1000).length > 0 && of(1000).every((r) => !r.worker && r.url === sound(1000)), 'its sound: the browser\'s own, unmarked', of(1000));
+
+    // Downloaded, kept under its own address
+    await L.until(() => page.evaluate(() => { window.openTrackDetail(7); return document.getElementById('track-detail-view').style.display === 'block'; }));
+    await L.until(() => page.evaluate(() => Boolean(document.getElementById('td-download-btn')?.offsetParent)));
+    await page.click('#td-download-btn');
+    await L.until(() => page.evaluate(() => Boolean(JSON.parse(localStorage.getItem('sawt_download_meta') || '{}')['7'])));
+    const kept = await page.evaluate(async () => (await (await caches.open('sawt-alahzan-audio-cache-v1')).keys()).map((r) => r.url).filter((u) => u.includes('/sounds/')));
+    expect(kept.length === 1 && kept[0] === sound(7), 'the download kept under its own address, without the mark', kept);
+
+    // No connection: the app opened again, the track from the downloads tab
+    await ctx.setOffline(true);
+    await page.goto(L.APP).catch(() => {});
+    await L.until(() => page.evaluate(() => typeof window.goDownloads === 'function' && Boolean(document.querySelector('.offline-banner'))), 15000);
+    const before = asked();
+    await page.evaluate(() => window.goDownloads());
+    await L.until(() => page.evaluate(() => document.querySelectorAll('#downloads-content .track-item').length > 0));
+    await page.evaluate(() => { const row = document.querySelector('#downloads-content .track-item'); (row.querySelector('.track-info') || row).click(); });
+    expect(await playsPast(0.5), 'with no connection: the download plays', await player());
+    const seekTo = (percent) => page.evaluate((v) => { const r = document.getElementById('fp-progress'); r.value = v; r.dispatchEvent(new Event('input', { bubbles: true })); r.dispatchEvent(new Event('change', { bubbles: true })); }, percent);
+    await seekTo(75);
+    expect(await playsPast(45.5) && (await player()).at < 50, 'moved on to 0:45: it plays on from there', await player());
+    await seekTo(20);
+    await L.until(async () => (await player()).at < 20);
+    expect(await playsPast(12.5) && (await player()).at < 17, 'moved back to 0:12: it plays on from there', await player());
+    expect(Math.round((await player()).of) === 60, 'its whole length known', await player());
+    // Its short preview, from the downloads' own page
+    await page.evaluate(() => window.openDownloadsPage());
+    await L.until(() => page.evaluate(() => Boolean(document.querySelector('#page-view .pv-thumb'))));
+    await page.evaluate(() => document.querySelector('#page-view .pv-thumb').click());
+    const preview = () => page.evaluate(() => { const a = window.__sounds.at(-1); return { sounds: window.__sounds.length, at: a.currentTime, src: a.currentSrc, playing: !a.paused, error: a.error?.code || 0 }; });
+    await L.until(async () => { const v = await preview(); return v.sounds > 1 && v.at > 0.3; });
+    const shown = await preview();
+    expect(shown.sounds > 1 && shown.at > 0.3 && shown.playing && !shown.error && shown.src === `${sound(7)}?offline=1`, 'its preview plays from the download too', shown);
+    // A page of the release before, still open under the new worker: it marks nothing
+    const unmarked = await page.evaluate((src) => new Promise((resolve) => {
+      const a = document.createElement('audio');
+      a.onerror = () => resolve(`error ${a.error.code}`);
+      a.ontimeupdate = () => { if (a.currentTime > 0.3) { a.pause(); resolve('plays'); } };
+      a.muted = true; a.src = src; a.play().catch(() => {});
+    }), sound(7));
+    expect(unmarked === 'plays', 'a page of the release before, its downloads unmarked: they play too', unmarked);
+    expect(asked() === before, 'nothing asked of the network', mock.log.filter((e) => e.kind === 'media').slice(before));
+    const marked = of(7).filter((r) => r.url.endsWith('?offline=1'));
+    expect(marked.length > 0 && marked.every((r) => r.worker), 'its sound: marked, from the service worker', of(7));
+    const thrown = page.errors.filter((e) => !e.startsWith('console:'));
+    expect(thrown.length === 0, 'nothing thrown', thrown);
+    await ctx.setOffline(false);
+  });
+
   if (server) server.kill();
   const failed = results.filter((r) => r.status !== 'passed');
   console.log(`

@@ -3,6 +3,9 @@
 //  - Tracks (and their covers) the listener downloaded (AUDIO_CACHE, filled by
 //    the page): served from the cache, including the byte ranges the audio
 //    player asks for, whichever host the file lives on.
+//  - A track that streams: the browser's own. When its connection drops the
+//    browser asks for the rest by itself, unheard; it cannot for a sound that
+//    came through here, which then stopped for a second.
 //  - Fonts: cached copy first, so text keeps its typeface offline.
 //  - The database and everything else are left alone, so data is always fresh.
 const APP_CACHE = 'sawt-alahzan-app-v6';
@@ -16,6 +19,13 @@ const FONT_HOSTS = new Set(['fonts.googleapis.com', 'fonts.gstatic.com']);
 // browser's own cache keeps them (their names change with their content)
 const isMedia = (url) => (MEDIA_HOSTS.has(url.hostname) && !url.pathname.startsWith('/library/'))
   || (url.hostname === SUPABASE_HOST && url.pathname.startsWith('/storage/'));
+
+// A download's sound is asked for with this mark on its address
+// (src/offline_audio.js); the cache keeps it without
+const OFFLINE_MARK = /[?&]offline=1$/;
+// With no connection, any track's: a page of the release before, still open,
+// marks nothing
+const mayBeDownload = (url) => OFFLINE_MARK.test(url) || self.navigator.onLine === false;
 
 self.addEventListener('install', () => self.skipWaiting());
 
@@ -103,9 +113,10 @@ self.addEventListener('fetch', (event) => {
 
   // Downloaded tracks and covers; everything else (the database included) passes through
   if (!isMedia(url)) return;
+  if (request.destination === 'audio' && !mayBeDownload(request.url)) return;
   event.respondWith(
     caches.open(AUDIO_CACHE)
-      .then((cache) => cache.match(request.url))
+      .then((cache) => cache.match(request.url.replace(OFFLINE_MARK, '')))
       .then((cached) => (cached ? rangeResponse(request, cached) : fetch(request)))
   );
 });
