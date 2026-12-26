@@ -2038,6 +2038,16 @@ body.has-player .up-bar { bottom: calc(var(--mini-bottom) + 78px); }
 }
 .fb-admin span { flex: 1; text-align: start; }
 .fb-admin .ic { color: #E9C85A; font-size: 18px; }
+.fb-admin + .fb-admin { margin-top: 8px; }
+
+/* The owner's list of reciters' pages without a track (src/main.js renderEmptyPages) */
+.ep-note { padding: 0 16px 12px; font-size: 13.5px; line-height: 1.7; }
+.ep-list { display: flex; flex-direction: column; gap: 4px; padding: 0 16px 24px; }
+.ep-row { display: flex; align-items: center; gap: 12px; padding: 8px 0; min-width: 0; }
+.ep-row img { width: 48px; height: 48px; border-radius: 50%; object-fit: cover; flex-shrink: 0; background: var(--dark-surface); }
+.ep-name { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-weight: 700; }
+.ep-name .muted { font-size: 12.5px; font-weight: 400; }
+.ep-delete { flex-shrink: 0; display: inline-flex; align-items: center; gap: 6px; width: auto; padding: 8px 14px; font-size: 14px; }
 
 /* The owner's page of the listeners' feedback */
 .fbp-body { padding: 4px 16px 24px; display: flex; flex-direction: column; gap: 12px; }

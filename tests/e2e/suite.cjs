@@ -1362,6 +1362,125 @@ async function startServer() {
     expect(realErrors(page).length === 0, 'no page errors', realErrors(page));
   });
 
+  await test('T28', 'The owner\'s deletes: a guest or a listener is offered neither; the owner deletes a track (asked first, sent with their session) and it is gone at once; an empty page shows its followers before it goes, a changed count stops it, then it goes and is left', async ({ browser, expect }) => {
+    const { page, mock } = await L.newPage(browser, { wavSeconds: 120 });
+    mock.db.reciters.push({ id: 274, name: 'صفحة فارغة', image_url: null });
+    const sent = [];
+    let followers = 3;
+    // The site's two endpoints as the server answers them (the real ones: scripts/site/admin_delete.test.mjs in the site)
+    mock.hooks.site = async (url, req) => {
+      if (!url.pathname.startsWith('/api/admin/')) return null;
+      let body = null;
+      try { body = JSON.parse(req.postData() || 'null'); } catch { body = null; }
+      const auth = req.headers().authorization || '';
+      let role = null;
+      try { role = JSON.parse(Buffer.from(auth.replace(/^Bearer /, '').split('.')[1], 'base64url')).app_metadata?.role || null; } catch { role = null; }
+      sent.push({ path: url.pathname, body, role });
+      if (role !== 'admin') return { status: 403, body: { error: 'forbidden' } };
+      if (url.pathname === '/api/admin/delete-track') {
+        mock.db.audio_library = mock.db.audio_library.filter((t) => t.id !== body.id);
+        return { status: 200, body: { deleted: body.id, likes: 0, filesRemoved: [], playlists: 0 } };
+      }
+      if (body?.action === 'empty-check') return { status: 200, body: { reciter: { id: 274, name: 'صفحة فارغة' }, empty: true, followers, deletable: true } };
+      if (body?.action === 'delete-empty') {
+        if (body.followers < followers) return { status: 409, body: { error: 'followers changed', followers } };
+        mock.db.reciters = mock.db.reciters.filter((r) => r.id !== 274);
+        return { status: 200, body: { deleted: 274, name: 'صفحة فارغة', followers, files: [] } };
+      }
+      return { status: 400, body: { error: 'unknown action' } };
+    };
+    const TITLE = 'قصيدة الصفحة الأخيرة';
+    const trackOffer = async () => {
+      await page.evaluate(() => window.openCurrentTrackOptions());
+      await L.until(() => page.evaluate(() => document.querySelectorAll('#track-options-items .sheet-item').length > 3));
+      const has = await page.evaluate(() => !!document.querySelector('#track-options-items .track-delete'));
+      return has;
+    };
+    const pageOffer = async (name) => {
+      await page.evaluate((n) => window.openArtistDetail(n), name);
+      await L.sleep(400);
+      await page.click('#page-bar .page-bar-more');
+      await L.until(() => page.evaluate(() => getComputedStyle(document.getElementById('action-modal')).display !== 'none'));
+      return page.evaluate(() => !!document.querySelector('#action-sheet .reciter-delete'));
+    };
+    const back = async () => { await page.goBack(); await L.sleep(350); };
+    const confirmShown = () => L.until(() => page.evaluate(() => getComputedStyle(document.getElementById('confirm-modal')).display !== 'none'));
+
+    // A guest, then a listener: neither is offered, nothing is sent
+    await L.boot(page, mock);
+    await playTitle(page, TITLE);
+    expect(!(await trackOffer()), 'a guest: no "حذف المقطع نهائياً"');
+    await back();
+    expect(!(await pageOffer('صفحة فارغة')), 'a guest: no "حذف صفحة الرادود"');
+    await back(); await back();
+    await L.googleReturn(page, mock, 'A');
+    await playTitle(page, TITLE);
+    expect(!(await trackOffer()), 'a listener: no "حذف المقطع نهائياً"');
+    await back();
+    expect(!(await pageOffer('صفحة فارغة')), 'a listener: no "حذف صفحة الرادود"');
+    await back(); await back();
+    await page.evaluate(() => window.goProfile());
+    await L.sleep(400);
+    expect(!(await page.evaluate(() => !!document.querySelector('.fb-empty-pages'))), 'a listener: no list of empty pages');
+    expect(sent.length === 0, 'nothing sent to the site\'s admin endpoints', sent.slice());
+
+    // The owner: a track
+    await L.googleReturn(page, mock, 'M');
+    await playTitle(page, TITLE);
+    expect(await trackOffer(), 'the owner: "حذف المقطع نهائياً" in the track\'s options');
+    await page.click('#track-options-items .track-delete');
+    await confirmShown();
+    const asked = await page.evaluate(() => ({ title: document.getElementById('confirm-title').textContent, text: document.getElementById('confirm-text').textContent }));
+    expect(asked.title === 'حذف المقطع نهائياً؟' && asked.text.includes(TITLE) && sent.length === 0, 'asked first, the track named, nothing sent yet', asked);
+    await page.click('#confirm-ok');
+    await L.until(() => sent.some((e) => e.path === '/api/admin/delete-track'));
+    const del = sent.find((e) => e.path === '/api/admin/delete-track');
+    expect(del.body?.id === 7 && del.role === 'admin', 'sent with the owner\'s session, its id', del);
+    await L.until(() => page.evaluate(() => getComputedStyle(document.getElementById('mini-player')).display === 'none'));
+    expect(true, 'it was playing: the player emptied');
+    await L.search(page, TITLE);
+    const rows = await page.evaluate((t) => [...document.querySelectorAll('.track-item .track-title')].filter((x) => x.offsetParent && x.textContent.trim() === t).length, TITLE);
+    expect(rows === 0, 'gone from the search at once', rows);
+
+    // The owner: a page with tracks is not offered; the empty one is, its followers counted
+    await page.evaluate(() => window.goHome());
+    expect(!(await pageOffer('رادود 1')), 'a page with tracks: not offered');
+    await back(); await back();
+    await page.evaluate(() => window.openEmptyPages());
+    await L.sleep(300);
+    const listed = await page.evaluate(() => [...document.querySelectorAll('.ep-row .ep-name .ellipsis')].map((x) => x.textContent));
+    expect(listed.length === 1 && listed[0] === 'صفحة فارغة', 'the owner\'s list: the empty page alone', listed);
+    await back();
+    expect(await pageOffer('صفحة فارغة'), 'the owner: "حذف صفحة الرادود" on the empty page');
+    await page.click('#action-sheet .reciter-delete');
+    await confirmShown();
+    const confirmText = async () => (await page.textContent('#confirm-text')).replace(/\u00A0/g, ' ');
+    let text = await confirmText();
+    expect(text.includes('3 متابعين') && sent.at(-1).body?.action === 'empty-check', 'asked of the site first; then its 3 followers said before it goes', text);
+    followers = 4; // one more follows meanwhile
+    await page.click('#confirm-ok');
+    await L.until(async () => (await page.textContent('#toast')).includes('تغيّر عدد المتابعين'));
+    expect(mock.db.reciters.some((r) => r.id === 274) && sent.at(-1).body?.followers === 3, 'a changed count: not deleted, the new count said', await page.textContent('#toast'));
+    await page.click('#page-bar .page-bar-more');
+    await L.until(() => page.evaluate(() => getComputedStyle(document.getElementById('action-modal')).display !== 'none'));
+    await page.click('#action-sheet .reciter-delete');
+    await confirmShown();
+    text = await confirmText();
+    expect(text.includes('4 متابعين'), 'asked again: 4 followers', text);
+    await page.click('#confirm-ok');
+    await L.until(() => !mock.db.reciters.some((r) => r.id === 274));
+    await L.sleep(600);
+    const after = await page.evaluate(() => ({ bar: document.querySelector('#page-bar .page-bar-title')?.textContent || '', reciterOpen: document.getElementById('page-view').classList.contains('active') }));
+    expect(sent.at(-1).body?.followers === 4, 'deleted with the count shown', sent.at(-1).body);
+    expect(!after.reciterOpen || after.bar !== 'صفحة فارغة', 'its page left', after);
+    await page.evaluate(() => window.openEmptyPages());
+    await L.sleep(300);
+    expect((await page.evaluate(() => document.querySelectorAll('.ep-row').length)) === 0, 'no empty page left in the list');
+    // The site's 409 above (the count changed) is the browser's own line, not the page's error
+    const errors = realErrors(page).filter((e) => !/status of 409/.test(e));
+    expect(errors.length === 0, 'no page errors', errors);
+  });
+
   if (server) server.kill();
   const failed = results.filter((r) => r.status !== 'passed');
   console.log(`

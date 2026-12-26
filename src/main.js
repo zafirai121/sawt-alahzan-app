@@ -13,6 +13,7 @@ import { inSlices, nextTask, workerReader } from './slices.js';
 import { categoryCounts } from './category_counts.js';
 import { clearAction, rememberAction, takeAction } from './pending_auth.js';
 import { countOf, listensCount, RECITERS, tracksCount } from './counts.js';
+import { adminPost, emptyPages, idsWithout, mayDeletePage, pageConfirmText, pageDeleteError, pageNotDeletable, trackConfirmText, trackDeleteError } from './admin_delete.js';
 import { MAX_ATTEMPTS, STALL_MS, reconnectDelay, shouldRetry } from './audio_recovery.js';
 import { curvedNav } from './curved_nav.js';
 import { SMALL_PX, afterSmallFailed, smallCover } from './cover_sizes.js';
@@ -458,9 +459,21 @@ async function loadRestPages(froms, round = 1) {
   if (wait) setTimeout(() => { if (missingPages.length && !loadingRest) loadRestPages(missingPages, round + 1); }, wait);
 }
 
+// What the owner deleted in this visit (deleteTrackForGood, deletePageForGood): kept
+// out when the library is read again before its files are made anew (within minutes)
+const removedHere = { tracks: new Set(), reciters: new Set() };
+function dropRemovedHere() {
+  if (removedHere.tracks.size) {
+    allTracks = allTracks.filter((t) => !removedHere.tracks.has(t.id));
+    popularTracks = popularTracks.filter((t) => !removedHere.tracks.has(t.id));
+  }
+  if (removedHere.reciters.size) reciterRows = reciterRows.filter((r) => !removedHere.reciters.has(String(r.id)));
+}
+
 // The tracks have changed: the reciters, what is on screen, and what is new from those followed
 function libraryRead() {
   fullyLoaded = !missingPages.length;
+  dropRemovedHere();
   buildReciters(reciterRows);
   backfillDownloadMeta();
   dataVersion++;
@@ -2161,7 +2174,8 @@ function paintFeedback(card) {
     ${thanks ? `<div class="fb-thanks"><span class="fb-check">${icon('tick')}</span>
       <div class="fb-thanks-text"><b>شكراً لك، وصل تقييمك</b><span>رأيك يساعدنا على تطوير التطبيق</span></div>
       <button class="fb-edit">تعديل</button></div>` : ''}
-    ${isAdmin ? `<button class="fb-admin">${icon('message')}<span>آراء المستخدمين</span>${icon('chevron-left')}</button>` : ''}`;
+    ${isAdmin ? `<button class="fb-admin">${icon('message')}<span>آراء المستخدمين</span>${icon('chevron-left')}</button>
+      <button class="fb-admin fb-empty-pages">${icon('trash')}<span>صفحات رواديد فارغة</span>${icon('chevron-left')}</button>` : ''}`;
   paintFeedbackNumbers(card);
 
   card.querySelectorAll('.fb-star').forEach((b) => {
@@ -2211,8 +2225,10 @@ function paintFeedback(card) {
     const ok = await sendFeedback({ ...(feedback.sent ? feedback : { stars: 0, tags: [], comment: '', sent: false }), liked });
     if (!ok) { toast('تعذّر الإرسال، حاول مجدداً'); like.classList.toggle('on', feedback.liked); setIcon(like.querySelector('.ic'), 'heart', { fill: feedback.liked }); }
   };
-  const admin = card.querySelector('.fb-admin');
+  const admin = card.querySelector('.fb-admin:not(.fb-empty-pages)');
   if (admin) admin.onclick = () => openFeedbackPage();
+  const empty = card.querySelector('.fb-empty-pages');
+  if (empty) empty.onclick = () => window.openEmptyPages();
 }
 
 // Sends this browser's whole record; true once the site has it
@@ -3662,7 +3678,11 @@ const iconButton = (name, label, onClick, cls = 'icon-btn pv-icon') => {
 // darkening as it goes; listens, follow, shuffle and play; the
 // popular tracks, the releases, "this is" and their radio, about, fans also like
 const expandedReciters = new Set();
-window.openArtistDetail = (name) => openPage('page-view', () => renderReciterPage(name), { library: true });
+window.openArtistDetail = (name) => {
+  const render = () => renderReciterPage(name);
+  render.reciter = name; // whose page it is (left when the page is deleted: deletePageForGood)
+  openPage('page-view', render, { library: true });
+};
 
 // Each drawing of the page view: a colour worked out for an earlier one is dropped
 const newPageToken = (view) => (view._token = (view._token || 0) + 1);
@@ -3861,9 +3881,9 @@ function openReciterOptions(name) {
         <div class="muted" style="font-size: 14px;">رادود • ${tracksCount(tracks.length)}</div>
       </div>
     </div>`;
-  const item = (iconName, text, fn) => {
+  const item = (iconName, text, fn, cls = '') => {
     const b = document.createElement('button');
-    b.className = 'sheet-item';
+    b.className = `sheet-item ${cls}`;
     b.innerHTML = `${icon(iconName)}<span>${esc(text)}</span>`;
     b.onclick = () => closeOverlayThen(fn);
     sheet.appendChild(b);
@@ -3872,7 +3892,143 @@ function openReciterOptions(name) {
   if (tracks[0]) item('radio', 'الانتقال إلى راديو الرادود', () => openRadioPage(tracks[0]));
   item('playlist', 'عرض كل القصائد', () => openListPage(`قصائد ${name}`, tracksOf(name), null, false, { kind: 'reciter', id: name }));
   item('share-nodes', 'مشاركة', () => share(`${name} | صوت الأحزان`, `استمع إلى قصائد ${name}`, r.dbId ? `${SITE_URL}/reciter?id=${r.dbId}` : APP_URL));
+  // An empty page (no track, never «مجهول»), the site's owner only, once the whole library is in (a
+  // reciter whose tracks are still coming looks empty); the site checks again in the database
+  if (fullyLoaded && mayDeletePage(r, isAdmin)) item('trash', 'حذف صفحة الرادود', () => confirmDeletePage(r), 'danger reciter-delete');
   openSheet('action-modal');
+}
+
+// ═══ The owner's deletes (src/admin_delete.js; the site: /api/admin/delete-track, /api/admin/reciter) ═══
+// Each asked once more, plainly; done on the site; then gone from this visit at once
+
+async function ownerToken() {
+  const { data: { session } } = await supabase.auth.getSession();
+  return session?.access_token || null;
+}
+
+function confirmDeleteTrack(track) {
+  openConfirm({
+    title: 'حذف المقطع نهائياً؟',
+    text: trackConfirmText(track),
+    okText: 'حذف نهائياً',
+    onConfirm: () => deleteTrackForGood(track),
+  });
+}
+
+async function deleteTrackForGood(track) {
+  const token = await ownerToken();
+  if (!token) { toast(trackDeleteError(401)); return; }
+  toast('جارٍ حذف المقطع…');
+  const res = await adminPost(SITE_URL, '/api/admin/delete-track', { id: Number(track.id) }, token);
+  // Not there any more (deleted already): gone here too
+  if (!res.ok && res.status !== 404) { toast(trackDeleteError(res.status)); return; }
+  dropTrackHere(track);
+  toast(res.ok ? 'حُذف المقطع نهائياً' : trackDeleteError(404));
+}
+
+// The track gone from this visit: the player (when it plays), the queue, their
+// likes, lists, history and download here, the library and what is on screen
+function dropTrackHere(track) {
+  const id = String(track.id);
+  removedHere.tracks.add(id);
+  const known = trackById.get(id) || track;
+  const playing = currentTrack?.id === id;
+  if (!playing) {
+    const at = queue.findIndex((t) => t.id === id);
+    if (at >= 0) { queue.splice(at, 1); if (at < queueIndex) queueIndex--; }
+    if (queueOriginal) queueOriginal = queueOriginal.filter((t) => t.id !== id);
+  }
+  const likes = idsWithout(lib.likes, id);
+  if (likes) lib.likes = new Set(likes);
+  for (const pl of lib.playlists) {
+    const kept = idsWithout(pl.tracks, id);
+    if (kept) pl.tracks = kept;
+  }
+  lib.history = lib.history.filter((h) => String(h.id) !== id);
+  if (lib.downloads.delete(id) && !listedAnywhere(id)) dropDownload(known);
+  lib.saveLocal();
+  allTracks = allTracks.filter((t) => t.id !== id);
+  popularTracks = popularTracks.filter((t) => t.id !== id);
+  trackById.delete(id);
+  buildReciters(reciterRows);
+  dataVersion++;
+  libVersion++;
+  const finish = () => { if (topPage()?.render?.trackId === id) history.back(); else refreshOpenViews(); };
+  // Playing in the open full player: it closes first, then the player empties
+  if (playing && $('full-player-view').classList.contains('open') && navStack.at(-1)?.type === 'overlay') {
+    closeOverlayThen(() => { clearPlayer(); finish(); });
+    return;
+  }
+  if (playing) clearPlayer();
+  finish();
+}
+
+// The page asked about on the site first (its tracks, its followers), then confirmed with its followers counted
+async function confirmDeletePage(r) {
+  const token = await ownerToken();
+  if (!token) { toast(pageDeleteError(401)); return; }
+  const check = await adminPost(SITE_URL, '/api/admin/reciter', { action: 'empty-check', id: Number(r.dbId) }, token);
+  if (!check.ok) { toast(pageDeleteError(check.status, check.body)); return; }
+  if (!check.body?.deletable) { toast(pageNotDeletable(check.body)); return; }
+  const followers = Number(check.body.followers) || 0;
+  openConfirm({
+    title: 'حذف صفحة الرادود؟',
+    text: pageConfirmText(r.name, followers),
+    okText: 'حذف الصفحة',
+    onConfirm: () => deletePageForGood(r, followers),
+  });
+}
+
+async function deletePageForGood(r, followers) {
+  const token = await ownerToken();
+  if (!token) { toast(pageDeleteError(401)); return; }
+  toast('جارٍ حذف الصفحة…');
+  // The count they were shown: more followers since stops it on the site
+  const res = await adminPost(SITE_URL, '/api/admin/reciter', { action: 'delete-empty', id: Number(r.dbId), followers }, token);
+  if (!res.ok && res.status !== 404) { toast(pageDeleteError(res.status, res.body)); return; }
+  dropReciterHere(r);
+  toast(res.ok ? 'حُذفت صفحة الرادود' : pageDeleteError(404));
+}
+
+function dropReciterHere(r) {
+  const dbId = String(r.dbId);
+  removedHere.reciters.add(dbId);
+  reciterRows = reciterRows.filter((row) => String(row.id) !== dbId);
+  if (lib.follows.delete(r.name)) lib.saveLocal();
+  buildReciters(reciterRows);
+  dataVersion++;
+  libVersion++;
+  paintFollowButtons();
+  if (topPage()?.render?.reciter === r.name) history.back(); else refreshOpenViews();
+}
+
+// The owner's list of empty pages (beside the listeners' feedback): each with its delete
+window.openEmptyPages = () => openPage('page-view', renderEmptyPages, { library: true });
+function renderEmptyPages() {
+  const view = $('page-view');
+  newPageToken(view);
+  view.style.removeProperty('--tint');
+  viewScroll['page-view'] = null;
+  const list = emptyPages(reciters, isAdmin);
+  view.innerHTML = `
+    <header class="page-header pv-plain up-head">
+      <button class="icon-btn" onclick="history.back()" aria-label="رجوع">${icon('back')}</button>
+      <h1 class="search-header" style="flex: 1;">صفحات رواديد فارغة</h1>
+    </header>
+    <p class="muted ep-note">${!isAdmin ? 'هذه الصفحة لصاحب التطبيق فقط.' : !fullyLoaded ? 'جارٍ تحميل المكتبة…'
+      : list.length ? 'صفحات ليس فيها أي مقطع. يُفحص كل منها على الخادم قبل الحذف، ويظهر عدد متابعيه قبل التأكيد.' : 'لا توجد صفحات فارغة.'}</p>
+    <div class="ep-list"></div>`;
+  if (!isAdmin || !fullyLoaded) return;
+  const box = view.querySelector('.ep-list');
+  for (const r of list) {
+    const row = document.createElement('div');
+    row.className = 'ep-row';
+    row.innerHTML = `<img src="${esc(thumb(reciterPhoto(r.name), 48))}" alt="" />
+      <div class="ep-name"><div class="ellipsis" dir="auto">${esc(r.name)}</div><div class="muted">رقم الصفحة ${esc(r.dbId)}</div></div>
+      <button class="danger-btn ep-delete">${icon('trash')}<span>حذف</span></button>`;
+    row.querySelector('.ep-delete').onclick = () => confirmDeletePage(r);
+    box.appendChild(row);
+  }
 }
 
 // ═══ Radio page (Spotify's song radio) ═══════════════════════════════════════
@@ -4481,7 +4637,10 @@ function openChoices(title, choices, current, onPick) {
 
 window.openTrackDetail = (trackOrId) => {
   const track = typeof trackOrId === 'object' ? trackOrId : trackById.get(String(trackOrId));
-  if (track) openPage('track-detail-view', () => renderTrackDetail(track), { library: true });
+  if (!track) return;
+  const render = () => renderTrackDetail(track);
+  render.trackId = track.id; // whose page it is (left when the track is deleted: deleteTrackForGood)
+  openPage('track-detail-view', render, { library: true });
 };
 
 function renderTrackDetail(track) {
@@ -6317,6 +6476,8 @@ function openTrackOptions(track, { playlist = null } = {}) {
   sheetItem(box, 'playlist', 'عرض لائحة الشكر للمقطع', then(() => Promise.all([loadDetails(track), loadSocial(track)]).then(() => openCredits(track, reciterForTrack(track)))));
   sheetItem(box, 'audio-lines', 'عرض رمز المقطع', then(() => openCodeSheet(track)));
   sheetItem(box, 'flag', 'الإبلاغ عن المقطع', then(() => openReport(track)));
+  // The site's owner only (app_metadata.role, read from the server); the site checks again
+  if (isAdmin) sheetItem(box, 'trash', 'حذف المقطع نهائياً', then(() => confirmDeleteTrack(track)), 'danger track-delete');
   openSheet('track-options-modal');
 }
 
