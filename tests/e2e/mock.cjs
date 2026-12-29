@@ -106,14 +106,14 @@ function applyFilters(rows, params) {
 // The library's files on soutalahzan.com (src/library_snapshot.js), made from
 // the library as the website makes them, but for its [newest] tracks, added
 // since (the app asks the database for those). "tampered": the tracks file
-// is not what its pointer says.
+// is not what its pointer says. "old": last checked five days ago.
 const FILE_COLUMNS = ['id', 'title', 'file_name', 'reciter_name', 'reciter_id', 'image_url', 'file_url', 'category', 'duration', 'listen_count', 'user_id', 'album'];
 function libraryFiles(db, mode, newest = 2) {
   const { createHash } = require('node:crypto');
   const pick = (row, cols) => Object.fromEntries(cols.filter((c) => c in row).map((c) => [c, row[c]]));
   const tracks = [...db.audio_library].sort((a, b) => b.id - a.id).slice(newest).map((r) => pick(r, FILE_COLUMNS));
   const reciters = db.reciters.map((r) => pick(r, ['id', 'name', 'image_url']));
-  const at = new Date().toISOString();
+  const at = new Date(Date.now() - (mode === 'old' ? 5 * 24 * 3600 * 1000 : 0)).toISOString();
   const pointer = { version: 1, generated_at: at, checked_at: at, content_hash: '0'.repeat(64) };
   const files = {};
   for (const [kind, list] of [['tracks', tracks], ['reciters', reciters]]) {

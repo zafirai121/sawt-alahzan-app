@@ -1558,6 +1558,30 @@ async function startServer() {
     await ctx.setOffline(false);
   });
 
+  await test('T30', 'The database refusing every request (its monthly allowance used up): the library from its files however old, shown and searched; the database answering: its own pages instead of old files', async ({ browser, expect }) => {
+    const refused = { status: 402, body: { message: 'Service for this project is restricted due to the following violations: exceed_egress_quota.' } };
+    {
+      const { page, mock } = await L.newPage(browser, { libraryFiles: 'old', hooks: { any: () => refused } });
+      await L.boot(page, mock);
+      await L.sleep(800);
+      expect(!(await page.evaluate(() => Boolean(document.querySelector('.offline-banner')))), 'no "could not reach the server" screen');
+      const heads = await page.evaluate(() => [...document.querySelectorAll('#sections-container h2, #sections-container h3')].map((h) => h.textContent.trim()).filter(Boolean));
+      expect(heads.length >= 3, 'the home and its sections shown', heads);
+      const r = await L.search(page, 'قصيدة الصفحة الأخيرة');
+      expect(r.includes('رادود 8'), 'the whole library searchable', r.slice(0, 200));
+      const thrown = page.errors.filter((e) => !e.startsWith('console:'));
+      expect(thrown.length === 0, 'nothing thrown', thrown);
+    }
+    {
+      const { page, mock } = await L.newPage(browser, { libraryFiles: 'old' });
+      await L.boot(page, mock);
+      await L.until(() => L.pageReqs(mock).length >= 3);
+      await L.sleep(500);
+      expect(L.pageReqs(mock).length === 3, 'the database answers: its three pages, not the old files', L.pageReqs(mock).length);
+      expect(!mock.log.some((e) => e.kind === 'files' && /tracks-/.test(e.path)), 'the old tracks file not downloaded');
+    }
+  });
+
   if (server) server.kill();
   const failed = results.filter((r) => r.status !== 'passed');
   console.log(`

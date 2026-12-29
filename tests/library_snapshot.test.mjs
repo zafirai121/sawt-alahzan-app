@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { POINTER_URL, BUCKET_MS, TRUST_MS, pointerUrl, readPointer, loadSnapshot, withAdded, mostListened } from '../src/library_snapshot.js';
+import { POINTER_URL, BUCKET_MS, TRUST_MS, LAST_RESORT_MS, pointerUrl, readPointer, loadSnapshot, withAdded, mostListened } from '../src/library_snapshot.js';
 import { merged } from '../src/refresh.js';
 
 const NOW = Date.parse('2026-12-19T12:00:00Z');
@@ -89,6 +89,34 @@ test('withoutThePointerOrTheTracksTheDatabaseIsReadInstead', async () => {
   await assert.rejects(loadSnapshot({ fetcher: async () => { throw new TypeError('Failed to fetch'); }, now: NOW }), /Failed to fetch/);
 });
 
+test('filesOverADayOldAreReadOnlyWhenAskedFor', async () => {
+  const DAY = 24 * HOUR;
+  const old = published(undefined, undefined, { checked_at: new Date(NOW - 5 * DAY).toISOString() });
+  // Left to the database at first, saying why
+  await assert.rejects(loadSnapshot({ fetcher: cdn(old).fetcher, now: NOW }), (err) => err.tooOld === true);
+  // The database refusing too: the files as they are, still checked against their SHA-256
+  const got = await loadSnapshot({ fetcher: cdn(old).fetcher, now: NOW, trust: LAST_RESORT_MS });
+  assert.equal(got.rows.length, 30);
+  assert.equal(got.maxId, 500);
+  // A month's outage is covered (a database's allowance comes back each month), not years
+  assert.ok(LAST_RESORT_MS >= 31 * DAY && LAST_RESORT_MS <= 92 * DAY);
+  const ancient = published(undefined, undefined, { checked_at: new Date(NOW - LAST_RESORT_MS - 1).toISOString() });
+  await assert.rejects(loadSnapshot({ fetcher: cdn(ancient).fetcher, now: NOW, trust: LAST_RESORT_MS }), /not trusted/);
+  // Only age is let go: a pointer wrong in any other way is not "too old"
+  const wrong = published(undefined, undefined, { version: 2 });
+  await assert.rejects(loadSnapshot({ fetcher: cdn(wrong).fetcher, now: NOW, trust: LAST_RESORT_MS }), (err) => err.tooOld === false);
+  await assert.rejects(loadSnapshot({ fetcher: cdn(published(), { pointerStatus: 404 }).fetcher, now: NOW }), (err) => !err.tooOld);
+});
+
+test('theAppShowsTheOldFilesWhenTheDatabaseRefuses', () => {
+  const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  const load = main.slice(main.indexOf('async function loadData()'), main.indexOf('// The first screen, once tracks have come'));
+  const failed = load.slice(load.indexOf('} catch (err) {'));
+  // Once the database has failed, and before the offline screen
+  assert.ok(failed.indexOf('libraryFromFiles(LAST_RESORT_MS)') > 0);
+  assert.ok(failed.indexOf('libraryFromFiles(LAST_RESORT_MS)') < failed.indexOf('showOfflineHome()'));
+});
+
 test('aPointerThatNeverAnswersIsGivenUpOn', async () => {
   const fetcher = (url, init) => new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))));
   const mod = await import('../src/library_snapshot.js');
@@ -121,8 +149,8 @@ test('theAppReadsTheFilesFirstAndTheDatabaseWhenTheyFail', () => {
   assert.ok(load.indexOf('await libraryFromFiles()') < load.indexOf('fetchTrackPage(0)'));
   const refresh = main.slice(main.indexOf('async function refreshLibrary()'), main.indexOf('// No connection (or the server is unreachable)'));
   assert.ok(refresh.indexOf('await libraryFromFiles()') < refresh.indexOf('fetchTrackPage(0)'));
-  const files = main.slice(main.indexOf('async function libraryFromFiles()'), main.indexOf('async function loadData()'));
-  assert.match(files, /catch \(err\) \{\s+console\.warn\('Library files not read; reading the database:', err\);\s+return null;/);
+  const files = main.slice(main.indexOf('async function libraryFromFiles('), main.indexOf('async function loadData()'));
+  assert.match(files, /catch \(err\) \{\s+filesTooOld = Boolean\(err\?\.tooOld\);\s+console\.warn\('Library files not read; reading the database:', err\);\s+return null;/);
   assert.match(files, /\.gt\('id', snapshot\.maxId\)/);
   // The service worker leaves the files to the browser's cache
   assert.match(readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8'), /!url\.pathname\.startsWith\('\/library\/'\)/);

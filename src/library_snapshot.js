@@ -9,7 +9,9 @@
 //  - a file's name carries its SHA-256 and never changes: the browser keeps it,
 //    and downloads it again only when the pointer names another one;
 //  - a file that doesn't match its SHA-256 or count, a pointer not checked for
-//    a day, or anything failing: the caller reads the database as before.
+//    a day, or anything failing: the caller reads the database as before;
+//  - the database refusing as well (its monthly allowance used up, say): files
+//    over a day old are better than none, up to LAST_RESORT_MS (main.js loadData).
 // The tracks added since the file was made come from the database
 // (addedSince), a few at most.
 // (tests: tests/library_snapshot.test.mjs)
@@ -18,6 +20,7 @@ export const POINTER_URL = 'https://soutalahzan.com/library/v1/latest.json';
 export const FILES = 'https://soutalahzan.com/library/v1/';
 export const BUCKET_MS = 5 * 60 * 1000;
 export const TRUST_MS = 24 * 60 * 60 * 1000;
+export const LAST_RESORT_MS = 60 * 24 * 60 * 60 * 1000;
 export const POINTER_TIMEOUT_MS = 8000;
 export const FILE_TIMEOUT_MS = 60000;
 
@@ -35,12 +38,13 @@ function fileOf(f, kind) {
 /**
  * The pointer's files when it can be trusted, { tracks, reciters, maxId };
  * otherwise null. Its checked_at says when the website last found the files
- * still right; a day without (the workflow stopped): not trusted.
+ * still right; longer ago than [trust], a day unless given (the workflow
+ * stopped, or the database it reads): not trusted.
  */
-export function readPointer(p, now) {
+export function readPointer(p, now, trust = TRUST_MS) {
   if (!p || p.version !== 1) return null;
   const checked = Date.parse(p.checked_at);
-  if (!Number.isFinite(checked) || now - checked > TRUST_MS) return null;
+  if (!Number.isFinite(checked) || now - checked > trust) return null;
   const tracks = fileOf(p.tracks, 'tracks');
   const reciters = fileOf(p.reciters, 'reciters');
   const maxId = p.tracks?.max_id;
@@ -81,14 +85,16 @@ export async function rowsOf(fetcher, f) {
 /**
  * { rows, reciters, maxId } from the files: the tracks' rows newest first, as
  * the database gives them; reciters null when their file failed (the caller
- * reads them from the database). Throws when the tracks can't be had.
+ * reads them from the database). Throws when the tracks can't be had; the
+ * error's tooOld: only for the files' age, so a longer [trust] would read them.
  * [read]: a file → its rows (rowsOf here unless given; the page passes one
  * that reads them in a worker, so a 10 MB file holds nothing up).
  */
-export async function loadSnapshot({ fetcher = fetch, now = Date.now(), read = (f) => rowsOf(fetcher, f) } = {}) {
+export async function loadSnapshot({ fetcher = fetch, now = Date.now(), read = (f) => rowsOf(fetcher, f), trust = TRUST_MS } = {}) {
   const bytes = await timed(fetcher, pointerUrl(now), { cache: 'no-store' }, POINTER_TIMEOUT_MS);
-  const pointer = readPointer(JSON.parse(new TextDecoder().decode(bytes)), now);
-  if (!pointer) throw new Error('library pointer not trusted');
+  const said = JSON.parse(new TextDecoder().decode(bytes));
+  const pointer = readPointer(said, now, trust);
+  if (!pointer) throw Object.assign(new Error('library pointer not trusted'), { tooOld: Boolean(readPointer(said, now, Infinity)) });
   const [rows, reciters] = await Promise.all([
     read(pointer.tracks),
     read(pointer.reciters).catch(() => null),

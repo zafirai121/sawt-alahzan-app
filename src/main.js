@@ -8,7 +8,7 @@ import { readTags, readDuration, shrinkCover, fixTag, cleanText, shownTitle, gue
 import { COMMENTS_PAGE, MAX_COMMENT, SOME_LISTENER, cleanName, commentAvatar, commentBody, commentTime, mayBeListeners, readSocial, smallCount, socialError, uploadDate, uploaderName } from './social.js';
 import { LOGIN_GATE, TURNSTILE_SITE_KEY, TURNSTILE_TEST_KEY, gateAnswer, gateMessage } from './login.js';
 import { isStale, merged, retryDelay } from './refresh.js';
-import { loadSnapshot, mostListened, rowsOf, withAdded } from './library_snapshot.js';
+import { LAST_RESORT_MS, TRUST_MS, loadSnapshot, mostListened, rowsOf, withAdded } from './library_snapshot.js';
 import { inSlices, nextTask, workerReader } from './slices.js';
 import { categoryCounts } from './category_counts.js';
 import { clearAction, rememberAction, takeAction } from './pending_auth.js';
@@ -305,15 +305,19 @@ let loadState = 'idle'; // loading → ready, or failed (retried when the connec
 // The library from its files on soutalahzan.com (library_snapshot.js), with
 // what the database adds: the tracks added since the file was made, the most
 // listened now, and the reciters when their file failed. Null when the files
-// can't be had: the database's pages are read instead.
+// can't be had: the database's pages are read instead. [trust]: how long ago
+// they may have last been checked.
 // The files read off the page's thread (slices.js, library_worker.js); here when no worker can be had
 const readInWorker = workerReader(() => new Worker(new URL('./library_worker.js', import.meta.url)), (f) => rowsOf(fetch, f));
 
-async function libraryFromFiles() {
+let filesTooOld = false; // they are there, but older than was asked for
+async function libraryFromFiles(trust = TRUST_MS) {
   let snapshot;
+  filesTooOld = false;
   try {
-    snapshot = await loadSnapshot({ read: readInWorker });
+    snapshot = await loadSnapshot({ read: readInWorker, trust });
   } catch (err) {
+    filesTooOld = Boolean(err?.tooOld);
     console.warn('Library files not read; reading the database:', err);
     return null;
   }
@@ -345,19 +349,7 @@ async function loadData() {
   loadState = 'loading';
   showLoading();
   const files = await libraryFromFiles();
-  if (files) {
-    allTracks = files.tracks;
-    popularTracks = files.popular;
-    reciterRows = files.reciterRows;
-    missingPages = [];
-    // The whole library at once: drawn once as it is (shown then read, as the
-    // database's pages are, it drew the home twice and the open page twice)
-    fullyLoaded = true;
-    await libraryShown();
-    backfillDownloadMeta();
-    announceFollowedNew();
-    return;
-  }
+  if (files) return showFiles(files);
   let first, popular, recRes;
   try {
     [first, popular, recRes] = await Promise.all([
@@ -367,6 +359,10 @@ async function loadData() {
     ]);
   } catch (err) {
     console.error('Error fetching data:', err);
+    // The database refuses (its monthly allowance used up, say) and the files
+    // were only too old, nothing making them anew without it: shown as they are
+    const old = filesTooOld ? await libraryFromFiles(LAST_RESORT_MS) : null;
+    if (old) return showFiles(old);
     loadState = 'failed';
     showOfflineHome();
     return;
@@ -380,6 +376,19 @@ async function loadData() {
   const rest = [];
   for (let from = PAGE_SIZE; from < (first.count || 0); from += PAGE_SIZE) rest.push(from);
   await loadRestPages(rest);
+}
+
+async function showFiles(files) {
+  allTracks = files.tracks;
+  popularTracks = files.popular;
+  reciterRows = files.reciterRows;
+  missingPages = [];
+  // The whole library at once: drawn once as it is (shown then read, as the
+  // database's pages are, it drew the home twice and the open page twice)
+  fullyLoaded = true;
+  await libraryShown();
+  backfillDownloadMeta();
+  announceFollowedNew();
 }
 
 // The first screen, once tracks have come (all of them from the files, or the database's first page)
