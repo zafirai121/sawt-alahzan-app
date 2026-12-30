@@ -17,6 +17,7 @@ import { adminPost, emptyPages, idsWithout, mayDeletePage, pageConfirmText, page
 import { MAX_ATTEMPTS, STALL_MS, reconnectDelay, shouldRetry } from './audio_recovery.js';
 import { curvedNav } from './curved_nav.js';
 import { SMALL_PX, afterSmallFailed, smallCover } from './cover_sizes.js';
+import { mustUpdate, noteLines, policyFrom } from './forced_update.js';
 import { WORKER, downloadUrls, downloadedUrl, offlineUrl, playableUrl } from './offline_audio.js';
 import { BLOCKED_SAID, HOLD_MS, MACHINE_NOTE, MOST_POLLS, NONE_SAID, POLL_MS, TIMING_MORE, TIMING_SAID, activeLine, cardFor, readLyrics, requestLyrics, writtenText } from './synced_lyrics.js';
 
@@ -4209,6 +4210,7 @@ const paintLikeAdd = (b) => {
   setIcon(b.querySelector('.ic'), liked ? 'check' : 'circle-plus');
 };
 
+let previewSound = null; // the previews' own player, once opened
 function openPreviews(of) {
   const tracks = previewTracks(of);
   const view = document.createElement('div');
@@ -4232,6 +4234,7 @@ function openPreviews(of) {
   }
 
   const player = new Audio();
+  previewSound = player;
   player.preload = 'auto';
   const wasPlaying = !!currentTrack && !audio.paused;
   let startedFull = false;
@@ -8622,6 +8625,8 @@ $('auth-logo').innerHTML = `<svg viewBox="0 0 215.4 253" aria-hidden="true"><def
 // new). An app left open (or kept installed and come back to) reads it a little
 // after it shows, at most a minute apart: a newer release is offered with what
 // is new in it; "update now" loads it, "later" puts that one off for six hours.
+// The owner's file on soutalahzan.com, read with it, may say this release can no
+// longer be used (forced_update.js): then there is no "later" (showForcedUpdate).
 const UPDATE_RECHECK = 60 * 1000;
 const UPDATE_LATER = 6 * 60 * 60 * 1000;
 let updateChecking = false; // the profile's own check, under way
@@ -8634,17 +8639,25 @@ async function fetchNewest() {
   lastUpdateCheck = Date.now();
   return release;
 }
+// The newest release, and whether this one may no longer be used: { release, policy, forced }
+async function checkRelease() {
+  const [release, policy] = await Promise.all([fetchNewest(), policyFrom(fetch, Date.now())]);
+  return { release, policy, forced: mustUpdate(policy, BUILD.versionName, release.versionName) };
+}
 const putOffUpdate = (r) => {
   const later = store.get('sawt_update_later', null);
   return later?.code === r.versionCode && Date.now() - later.at < UPDATE_LATER;
 };
 
 function autoCheckUpdate() {
-  if (document.hidden || document.querySelector('.upd') || Date.now() - lastUpdateCheck < UPDATE_RECHECK) return;
+  if (document.hidden || document.querySelector('.upd-forced') || Date.now() - lastUpdateCheck < UPDATE_RECHECK) return;
   lastUpdateCheck = Date.now();
   setTimeout(() => {
-    fetchNewest()
-      .then((r) => { if (r.versionCode > BUILD.versionCode && !putOffUpdate(r) && !document.querySelector('.upd')) showUpdatePrompt(r); })
+    checkRelease()
+      .then(({ release: r, policy, forced }) => {
+        if (forced) showForcedUpdate(r, policy);
+        else if (r.versionCode > BUILD.versionCode && !putOffUpdate(r)) showUpdatePrompt(r);
+      })
       .catch(() => {}); // offline: nothing to say
   }, 2500);
 }
@@ -8705,8 +8718,9 @@ window.checkForUpdate = async () => {
   const label = $('app-version');
   label.innerHTML = icon('spinner');
   try {
-    const r = await fetchNewest();
-    if (r.versionCode > BUILD.versionCode) showUpdatePrompt(r);
+    const { release: r, policy, forced } = await checkRelease();
+    if (forced) showForcedUpdate(r, policy);
+    else if (r.versionCode > BUILD.versionCode) showUpdatePrompt(r);
     else toast(`أنت تستخدم أحدث إصدار (${BUILD.versionName})`);
   } catch {
     toast('تعذّر التحقق من التحديثات، تأكد من اتصالك');
@@ -8715,38 +8729,71 @@ window.checkForUpdate = async () => {
   label.textContent = BUILD.versionName;
 };
 
-// "A new update is ready", over everything: what is new, then "update now" or "later"
-function showUpdatePrompt(release) {
-  if (document.querySelector('.upd')) return;
-  const notes = String(release.notes || '').split('\n').map((l) => l.trim().replace(/^[•\-*]\s*/, '')).filter(Boolean).slice(0, 8);
+// What both update messages show: the app's logo, a title, a line, what is new, "update now"
+function updateCard({ title, line, notes, extra = '' }) {
   const view = document.createElement('div');
   view.className = 'upd';
   view.setAttribute('role', 'dialog');
   view.setAttribute('aria-modal', 'true');
-  view.setAttribute('aria-label', 'يتوفر تحديث جديد');
+  view.setAttribute('aria-label', title);
   view.innerHTML = `
     <div class="upd-card">
       <div class="upd-logo"><img src="${import.meta.env.BASE_URL}app-icon-192.png" alt="" /></div>
-      <h2>يتوفر تحديث جديد</h2>
-      <p class="muted">الإصدار ${esc(release.versionName)} من صوت الأحزان جاهز للتثبيت</p>
+      <h2>${title}</h2>
+      <p class="muted">${line}</p>
       ${notes.length ? `<div class="upd-notes"><div class="upd-notes-title">الجديد في هذا الإصدار</div>
         ${notes.map((n) => `<div class="upd-note"><span></span><div>${esc(n)}</div></div>`).join('')}</div>` : ''}
       <button class="upd-now">${icon('download')} تحديث الآن</button>
-      <button class="upd-later">لاحقاً</button>
+      ${extra}
     </div>`;
+  return view;
+}
+function loadNewest(view) {
+  const b = view.querySelector('.upd-now');
+  b.disabled = true;
+  b.innerHTML = `${icon('spinner')} جارٍ التحديث…`;
+  location.reload();
+}
+
+// "A new update is ready", over everything: what is new, then "update now" or "later"
+function showUpdatePrompt(release) {
+  if (document.querySelector('.upd')) return;
+  const view = updateCard({
+    title: 'يتوفر تحديث جديد', line: `الإصدار ${esc(release.versionName)} من صوت الأحزان جاهز للتثبيت`,
+    notes: noteLines(release.notes), extra: '<button class="upd-later">لاحقاً</button>',
+  });
   let updating = false;
-  view.querySelector('.upd-now').onclick = () => {
-    updating = true;
-    const b = view.querySelector('.upd-now');
-    b.disabled = true;
-    b.innerHTML = `${icon('spinner')} جارٍ التحديث…`;
-    location.reload();
-  };
+  view.querySelector('.upd-now').onclick = () => { updating = true; loadNewest(view); };
   view.querySelector('.upd-later').onclick = () => history.back();
   openOverlay(() => document.body.appendChild(view), () => {
     view.remove();
     if (!updating) store.set('sawt_update_later', { code: release.versionCode, at: Date.now() });
   });
+}
+
+// This release may no longer be used: a screen over everything with "update now"
+// alone. No history entry of its own, so back does not close it; the page under it
+// takes no touch or key, and its sound stops. An upload under way ends first (lost
+// otherwise).
+function showForcedUpdate(release, policy) {
+  if (document.querySelector('.upd-forced')) return;
+  if (uploadBusy()) { setTimeout(() => showForcedUpdate(release, policy), 2000); return; }
+  const view = updateCard({
+    title: 'يلزم تحديث التطبيق',
+    line: `نسختك (${BUILD.versionName}) لم تعد مدعومة. حدّث إلى الإصدار ${esc(release.versionName)} لتتابع الاستماع، وتبقى مكتبتك وتنزيلاتك كما هي.`,
+    notes: policy.changelog.length ? policy.changelog : noteLines(release.notes),
+  });
+  view.classList.add('upd-forced');
+  view.querySelector('.upd-now').onclick = () => loadNewest(view);
+  for (const el of document.body.children) el.inert = true;
+  document.body.appendChild(view);
+  window.addEventListener('keydown', (e) => { if (!view.contains(e.target) || e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); } }, true);
+  // Nor from the lock screen or a headset, whose buttons play it
+  for (const sound of [audio, previewSound]) {
+    sound?.addEventListener('play', () => sound.pause());
+    sound?.pause();
+  }
+  view.querySelector('.upd-now').focus();
 }
 
 // ═══ Links into the app ══════════════════════════════════════════════════════

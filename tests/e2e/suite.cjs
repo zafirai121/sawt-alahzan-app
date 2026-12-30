@@ -1582,6 +1582,140 @@ async function startServer() {
     }
   });
 
+  // The owner's file on soutalahzan.com (src/forced_update.js) and the newest release beside the page, as a test sets them
+  const policyFile = (over) => ({ latest_version: '9.0.0', min_supported_version: '1.0.0', force_update: false, changelog: ['سبب التحديث'], ...over });
+  async function updatePage(browser, policy, { published = { versionCode: 9000, versionName: '9.0.0', notes: 'الجديد' }, ...opts } = {}) {
+    const state = { policy, published, asked: 0 };
+    const cover = (url) => {
+      if (url.pathname !== '/app/web/version.json') return undefined;
+      state.asked++;
+      return state.policy ? { status: 200, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify(state.policy) } : { status: 404, body: '' };
+    };
+    const made = await L.newPage(browser, { ...opts, hooks: { ...opts.hooks, cover } });
+    await made.page.route(/\/sawt-alahzan-app\/version\.json/, (route) => (state.published ? route.fulfill({ json: state.published }) : route.fallback()));
+    return { ...made, state };
+  }
+  const updateScreen = (page) => page.evaluate(() => {
+    const view = document.querySelector('.upd');
+    return view && { forced: view.classList.contains('upd-forced'), title: view.querySelector('h2').textContent, later: Boolean(view.querySelector('.upd-later')), text: view.innerText };
+  });
+
+  await test('T31', 'The forced update: a release older than min_supported_version shows nothing but "update now", which neither back, Escape nor a tap outside takes away; the app under it can\'t be used and its sound stops; updated, it is gone', async ({ browser, expect }) => {
+    const { page, mock, state } = await updatePage(browser, null, { published: null, wavSeconds: 30 });
+    await L.boot(page, mock);
+    await playTitle(page, 'مقطع تجريبي 2300');
+    await L.until(() => page.evaluate(() => document.body.classList.contains('np-playing')));
+    // Now too old: seen when the app is come back to, a minute later
+    await L.until(() => state.asked === 1);
+    state.policy = policyFile({ min_supported_version: '2.0.0' });
+    state.published = { versionCode: 9000, versionName: '9.0.0', notes: 'الجديد' };
+    await page.evaluate(() => { const now = Date.now; Date.now = () => now() + 61000; document.dispatchEvent(new Event('visibilitychange')); });
+    await L.until(() => page.evaluate(() => Boolean(document.querySelector('.upd-forced'))));
+    const shown = await updateScreen(page);
+    expect(shown?.forced && !shown.later, 'the screen, with no "later"', shown);
+    expect(shown?.text.includes('9.0.0') && shown.text.includes('سبب التحديث'), 'the release to come and what the file says is new');
+    expect(await page.evaluate(() => !document.body.classList.contains('np-playing')), 'the sound stopped');
+    expect(await page.evaluate(() => document.getElementById('app').inert && document.elementFromPoint(195, 780).closest('.upd-forced') !== null), 'the app under it out of reach');
+    expect(await page.evaluate(() => document.activeElement?.className === 'upd-now'), 'its button has the focus');
+    await page.keyboard.press('Escape');
+    await page.mouse.click(5, 5);
+    await page.evaluate(() => history.back());
+    await L.sleep(400);
+    expect((await updateScreen(page))?.forced, 'Escape, a tap outside and back leave it', page.url());
+    await page.evaluate(() => { document.activeElement.blur(); document.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true })); });
+    await L.sleep(300);
+    expect(await page.evaluate(() => !document.body.classList.contains('np-playing')), 'Space does not play under it');
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/forced.png` });
+    // Updated: the page loaded again is the newest (nothing newer than it is published)
+    state.published = null;
+    await Promise.all([page.waitForNavigation(), page.click('.upd-now')]);
+    await L.until(() => state.asked >= 3, 6000);
+    await L.sleep(500);
+    expect((await updateScreen(page)) === null, 'after it: the app opens as usual');
+    expect(realErrors(page).filter((e) => !/404/.test(e)).length === 0, 'nothing thrown', realErrors(page));
+  });
+
+  await test('T32', 'force_update: a release before latest_version is stopped as it opens, even one whose update was put off; the profile\'s own check stops it too', async ({ browser, expect }) => {
+    const { page, mock, state } = await updatePage(browser, policyFile({ force_update: true }));
+    await page.addInitScript(() => { if (location.protocol === 'http:') localStorage.setItem('sawt_update_later', JSON.stringify({ code: 9000, at: Date.now() })); });
+    await L.boot(page, mock);
+    await L.until(() => page.evaluate(() => Boolean(document.querySelector('.upd'))), 6000);
+    expect((await updateScreen(page))?.forced, 'stopped as it opens', await updateScreen(page));
+    state.policy = policyFile();
+    await page.reload();
+    await L.sleep(3500);
+    expect((await updateScreen(page)) === null, 'no longer asked for: opens, the put off update not offered');
+    state.policy = policyFile({ force_update: true });
+    await page.evaluate(() => window.checkForUpdate());
+    expect((await updateScreen(page))?.forced, 'asked for from the profile: stopped', await updateScreen(page));
+  });
+
+  await test('T33', 'The forced update blocks no one by mistake: no file, one that is not right, no connection to it, or nothing newer to load; an upload under way is let finish first', async ({ browser, expect }) => {
+    const strict = policyFile({ min_supported_version: '9.0.0', force_update: true });
+    for (const [what, policy, extra] of [
+      ['no file', null, {}], ['a file that is not right', { ...strict, min_supported_version: 9 }, {}],
+      ['no connection to it', null, { offline: true }],
+    ]) {
+      const { ctx, page, mock } = await updatePage(browser, policy);
+      if (extra.offline) await page.route(/soutalahzan\.com\/app\//, (route) => route.abort('internetdisconnected'));
+      await L.boot(page, mock);
+      await L.until(() => page.evaluate(() => Boolean(document.querySelector('.upd'))), 6000);
+      const shown = await updateScreen(page);
+      expect(shown && !shown.forced && shown.later, `${what}: the update only offered, as before`, shown);
+      await ctx.close();
+    }
+    {
+      const { ctx, page, mock, state } = await updatePage(browser, strict, { published: null });
+      await L.boot(page, mock);
+      await L.until(() => state.asked > 0, 6000);
+      await L.sleep(500);
+      expect(state.asked > 0 && (await updateScreen(page)) === null, 'nothing newer published: not blocked');
+      await ctx.close();
+    }
+    {
+      let finish;
+      const held = new Promise((r) => { finish = r; });
+      let sending = false;
+      const { page, mock } = await updatePage(browser, strict, { hooks: { site: async (url) => { if (url.pathname === '/api/upload') { sending = true; await held; } } } });
+      await page.clock.install(); // the check waits until the upload has begun
+      await L.googleReturn(page, mock, 'A');
+      await page.evaluate(() => window.openUploadPage());
+      await L.until(() => page.locator('#page-view .up-files').count());
+      await page.locator('#page-view .up-files').setInputFiles({ name: 'رادود 1 - قصيدة تجربة جديدة.wav', mimeType: 'audio/wav', buffer: wavFile(2) });
+      await L.until(() => page.evaluate(() => /رفع مقطع/.test(document.querySelector('#page-view .up-bar')?.innerText || '')));
+      await page.click('#page-view .up-bar .up-gold');
+      await L.until(() => sending);
+      await page.evaluate(() => window.checkForUpdate());
+      await page.clock.runFor(4000);
+      expect(sending && (await updateScreen(page)) === null, 'an upload under way: not stopped');
+      finish();
+      await L.until(() => mock.log.some((e) => e.path === '/rest/v1/audio_library' && e.method === 'POST'));
+      await L.until(async () => { await page.clock.runFor(2000); return (await updateScreen(page))?.forced; });
+      expect((await updateScreen(page))?.forced, 'the upload done: stopped then');
+    }
+  });
+
+  await test('T34', 'The forced update over a reciter\'s previews: their sound stops too, and does not start again', async ({ browser, expect }) => {
+    const { page, mock, state } = await updatePage(browser, null, { published: null, wavSeconds: 30 });
+    await page.addInitScript(() => { const Real = window.Audio; window.__sounds = []; window.Audio = function Audio(...a) { const s = new Real(...a); window.__sounds.push(s); return s; }; });
+    await L.boot(page, mock);
+    await L.until(() => state.asked === 1);
+    await page.evaluate(() => window.openArtistDetail('رادود 1'));
+    await page.locator('#page-view .pv-thumb').waitFor({ state: 'visible' });
+    await page.evaluate(() => document.querySelector('#page-view .pv-thumb').click());
+    const playing = () => page.evaluate(() => window.__sounds.some((s) => !s.paused));
+    await L.until(playing);
+    expect(await playing(), 'a preview plays');
+    state.policy = policyFile({ min_supported_version: '2.0.0' });
+    state.published = { versionCode: 9000, versionName: '9.0.0', notes: '' };
+    await page.evaluate(() => window.checkForUpdate());
+    await L.until(async () => !(await playing()), 2000);
+    expect((await updateScreen(page))?.forced && !(await playing()), 'stopped with the screen');
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await L.sleep(500);
+    expect(!(await playing()), 'come back to: still silent');
+  });
+
   if (server) server.kill();
   const failed = results.filter((r) => r.status !== 'passed');
   console.log(`

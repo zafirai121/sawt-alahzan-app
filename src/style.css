@@ -1922,6 +1922,8 @@ body.has-player .up-bar { bottom: calc(var(--mini-bottom) + 78px); }
   font-size: 15px; font-weight: 700; cursor: pointer;
 }
 .upd-later:active { opacity: 0.6; }
+/* This release may no longer be used: over everything (the toasts too), the app hidden behind it */
+.upd-forced { z-index: 30000; background: var(--dark-bg); }
 
 /* The narrowest phones (as the phone app below 340dp): the actions a little tighter, so the
    previews' thumbnail, follow and the rest fit on one row */
