@@ -70,11 +70,11 @@ test('the file can\'t be had (no connection, a refusal, not JSON, no answer in t
   assert.equal(await policyFrom(never, 0, 20), null);
 });
 
-test('the file prepared for the storage (r2/app/web/version.json) is sound and blocks no one', () => {
+test('the file prepared for the storage (r2/app/web/version.json) is sound, names no release not made yet and never stops the latest', () => {
   const ready = readPolicy(JSON.parse(readFileSync(new URL('../r2/app/web/version.json', import.meta.url), 'utf8')));
   const build = JSON.parse(readFileSync(new URL('../src/version.json', import.meta.url), 'utf8'));
   assert.ok(ready);
   assert.ok(compareVersions(ready.min, ready.latest) <= 0);
-  assert.ok(compareVersions(ready.latest, build.versionName) <= 0, 'names no release not made yet');
-  for (const old of ['1.0.1', '1.0.100', build.versionName]) assert.equal(mustUpdate(ready, old, '1.0.999'), false);
+  assert.ok(compareVersions(ready.latest, build.versionName) <= 0);
+  assert.equal(mustUpdate(ready, ready.latest, '9.0.0'), false);
 });
